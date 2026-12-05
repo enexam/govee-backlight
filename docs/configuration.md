@@ -1,6 +1,6 @@
 # Configuration
 
-Discovery selects an H6609 automatically. To pin an address, create `~/.config/govee-backlight/device.env` with `GOVEE_STRIP_IP=<private-ipv4>`. The installer preserves this file. `--strip` overrides `GOVEE_STRIP_IP` and discovery. To pin discovery to a device ID, set `GOVEE_STRIP_DEVICE` in that file or pass `--device`. The last discovered device and address are stored in `~/.local/state/govee-backlight/strip.json` as a fallback.
+Discovery selects an H6609 automatically. To pin an address, create `~/.config/govee-backlight/device.env` with `GOVEE_STRIP_IP=<private-ipv4>`. Set its mode to `0600`. The installer preserves this file and creates it with mode `0600` if `GOVEE_STRIP_IP` is supplied on first install. `--strip` overrides `GOVEE_STRIP_IP` and discovery. To pin discovery to a device ID, set `GOVEE_STRIP_DEVICE` in that file or pass `--device`. The last discovered device and address are stored in `~/.local/state/govee-backlight/strip.json` as a fallback.
 
 ### Presets
 
