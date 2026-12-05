@@ -75,6 +75,16 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(strip.address, ('10.0.0.2', 4003))
             strip.close()
 
+    def test_cli_address_overrides_environment_and_discovery(self):
+        with patch.dict(backlight.os.environ, {'GOVEE_STRIP_IP': '10.0.0.2'}, clear=True):
+            with patch.object(backlight.sys, 'argv', ['backlight', '--strip', '10.0.0.3']):
+                self.assertEqual(backlight.get_args().strip, '10.0.0.3')
+            with patch.object(backlight.sys, 'argv', ['backlight']):
+                self.assertEqual(backlight.get_args().strip, '10.0.0.2')
+        with patch.dict(backlight.os.environ, {}, clear=True):
+            with patch.object(backlight.sys, 'argv', ['backlight']):
+                self.assertIsNone(backlight.get_args().strip)
+
     def test_five_minute_silence(self):
         self.assertFalse(backlight.status_silent(299.9, 0))
         self.assertTrue(backlight.status_silent(300, 0))
