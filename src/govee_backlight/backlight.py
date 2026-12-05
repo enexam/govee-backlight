@@ -30,10 +30,14 @@ LOCKER = 'org.freedesktop.ScreenSaver'
 LOCKER_PATH = '/ScreenSaver'
 STATE_DIR = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'govee-backlight'
 TOKEN_PATH = STATE_DIR / 'portal-token'
+STRIP_PATH = STATE_DIR / 'strip.json'
 DEFAULT_CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'govee-backlight/profile.toml'
+SCAN_QUERY = b'{"msg":{"cmd":"scan","data":{"account_topic":"reserve"}}}'
+SCAN_GROUP = '239.255.255.250'
 STATUS_QUERY = b'{"msg":{"cmd":"devStatus","data":{}}}'
 STATUS_INTERVAL = 2.0
 STATUS_TIMEOUT = .75
+STATUS_SILENCE_LIMIT = 300.0
 STATUS_MAX_MISSES = 3
 OFFLINE_MAX_REPLIES = 2
 # A firewall reload can reject a live flow briefly. That is transient for this
@@ -101,14 +105,55 @@ def stream_action(present, off, misses, paused):
     return 'unreachable'
 
 
+def scan_device(payload, device=None):
+    try:
+        msg = json.loads(payload)['msg']
+        data = msg['data']
+        if msg['cmd'] != 'scan' or data['sku'] != 'H6609':
+            return None
+        identifier = data['device']
+        if not isinstance(identifier, str) or not identifier or (device and identifier != device):
+            return None
+        return identifier, private_ip(data['ip'])
+    except (ValueError, KeyError, TypeError, argparse.ArgumentTypeError):
+        return None
+
+
+def select_device(devices):
+    return min(devices) if devices else None
+
+
+def status_silent(now, last_reply):
+    return now - last_reply >= STATUS_SILENCE_LIMIT
+
+
 class Strip:
-    def __init__(self, host):
-        self.address = (host, 4003)
+    def __init__(self, host, device=None):
+        self.address = (host, 4003) if host else None
+        self.discovering = host is None
+        self.device = device
+        self.scan_deadline = None
+        self.scan_next = 0.0
+        self.scan_active = self.discovering
+        self.scan_count = 0
+        self.cached = None
+        if self.discovering:
+            try:
+                self.cached = scan_device(STRIP_PATH.read_text(), device)
+            except OSError:
+                pass
+        self.candidates = set()
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             # Allow the LAN interface/address to come up or change while waiting.
             self.status = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.status.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             self.status.bind(('', 4002))
+            if self.discovering:
+                self.status.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                                       socket.inet_aton(SCAN_GROUP) + socket.inet_aton('0.0.0.0'))
+            if self.discovering:
+                self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
             self.status.setblocking(False)
         except OSError:
             if hasattr(self, 'status'):
@@ -120,6 +165,7 @@ class Strip:
         self.deadline = None
         self.misses = self.off = 0
         self.lost = None
+        self.last_reply = time.monotonic()
 
     def reset(self):
         # Ask immediately after a release so reconnect gaps stay short.
@@ -139,11 +185,48 @@ class Strip:
                 if error.errno not in NETWORK_ERRORS:
                     raise
                 break
-            if self.deadline is not None and sender[0] == self.address[0]:
+            if self.scan_deadline is not None:
+                candidate = scan_device(payload, self.device)
+                if candidate:
+                    self.candidates.add(candidate)
+            if self.address and self.deadline is not None and sender[0] == self.address[0]:
                 power = status_power(payload)
                 if power is not None:
                     self.deadline = None
                     return 'on' if power else 'off'
+        if self.scan_deadline is not None and now >= self.scan_deadline:
+            self.scan_deadline = None
+            selected = select_device(self.candidates)
+            if selected:
+                if len(self.candidates) > 1:
+                    print(f'Found {len(self.candidates)} matching strips; selecting device {selected[0]} deterministically.')
+                if self.address is None or self.address[0] != selected[1]:
+                    self.address = (selected[1], 4003)
+                    self.deadline = None
+                    self.next_query = 0
+                    print(f'Discovered H6609 device {selected[0]} at {selected[1]}.')
+                STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(dir=STATE_DIR, mode='w', delete=False) as cache:
+                    json.dump({'msg': {'cmd': 'scan', 'data': {'sku': 'H6609', 'device': selected[0], 'ip': selected[1]}}}, cache)
+                    cache_path = Path(cache.name)
+                cache_path.replace(STRIP_PATH)
+                self.scan_active = False
+            self.candidates.clear()
+        if self.scan_active and now >= self.scan_next:
+            self.scan_next = now + STATUS_INTERVAL
+            try:
+                self.sock.sendto(SCAN_QUERY, (SCAN_GROUP, 4001))
+                self.scan_count += 1
+                self.scan_deadline = now + STATUS_TIMEOUT
+            except OSError as error:
+                if error.errno not in NETWORK_ERRORS:
+                    raise
+        if self.scan_active and self.scan_count >= 4 and self.scan_deadline is None and self.cached:
+            self.address = (self.cached[1], 4003)
+            self.scan_active = False
+            print(f'Using last discovered H6609 address {self.address[0]}.')
+        if self.address is None or self.scan_active:
+            return None
         if self.deadline is not None and now >= self.deadline:
             self.deadline = None
             return 'missed'
@@ -166,6 +249,8 @@ class Strip:
         the strip so the release message names it.
         """
         status = self.poll(now)
+        if status in ('on', 'off'):
+            self.last_reply = now
         if status == 'on':
             self.misses = self.off = 0
         elif status == 'off':
@@ -195,7 +280,7 @@ class Strip:
                 failure = error
                 run.loop.quit()
                 return False
-            if ready or (not wait and now - started >= 5.0):
+            if ready or (not wait and now - started >= (8.0 if self.discovering else 5.0)):
                 run.loop.quit()
                 return False
             return not run.stopped
@@ -204,7 +289,8 @@ class Strip:
         if run.stopped:
             return
         if wait:
-            print(f'Waiting for strip {self.address[0]} to report power on; no screen capture while waiting.')
+            print('Waiting for strip discovery and power on; no screen capture while waiting.' if self.discovering else
+                  f'Waiting for strip {self.address[0]} to report power on; no screen capture while waiting.')
         if tick():
             timer = GLib.timeout_add(250, tick)
             try:
@@ -217,7 +303,7 @@ class Strip:
         if run.stopped:
             return
         if not ready:
-            raise RuntimeError(f'strip {self.address[0]} is off or unreachable; '
+            raise RuntimeError(f'strip {self.address[0] if self.address else "not discovered"} is off or unreachable; '
                                'check power, Wi-Fi, the address and inbound UDP 4002')
         print(f'Strip {self.address[0]} reports power on.')
 
@@ -596,6 +682,11 @@ def capture(run, remote, strip, seconds, profile):
                 else:
                     run.fail(str(error))
             else:
+                if status_silent(now, strip.last_reply):
+                    with suppress(OSError):
+                        strip.sock.sendto(command(0xB1, b'\x00'), strip.address)
+                    strip_lost(strip, 'no status reply for 300 seconds; rediscovering')
+                    return False
                 action = stream_action(present, strip.off, strip.misses, paused)
                 if action == 'pause':
                     paused = True
@@ -673,6 +764,8 @@ def get_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--strip', type=private_ip, default=os.environ.get('GOVEE_STRIP_IP'),
                         help='strip IPv4 address (default: $GOVEE_STRIP_IP)')
+    parser.add_argument('--device', default=os.environ.get('GOVEE_STRIP_DEVICE'), help='pin discovery to a device ID')
+    parser.add_argument('--discover', action='store_true', help='scan once without capture')
     parser.add_argument('--dry-run', action='store_true', help='process screen frames but send no LAN packets')
     parser.add_argument('--test-source', action='store_true', help='process generated red video with no screen access or LAN packets')
     permission = parser.add_mutually_exclusive_group()
@@ -683,8 +776,6 @@ def get_args():
     args = parser.parse_args()
     if args.seconds is not None and not 1 <= args.seconds <= 600:
         parser.error('--seconds must be 1–600')
-    if args.strip is None and not (args.dry_run or args.test_source or args.remember_monitor):
-        parser.error('set the strip address with --strip or GOVEE_STRIP_IP')
     if args.test_source and (args.remember_monitor or args.resume):
         parser.error('--test-source does not need a monitor grant')
     if (args.test_source or args.remember_monitor) and args.seconds is None:
@@ -719,7 +810,7 @@ def run_session(args, profile, previous):
             cleanup.callback(portal.close)
             portal.watch_lock(wait=args.resume)
         if not run.stopped and not (args.dry_run or args.test_source or args.remember_monitor):
-            strip = Strip(args.strip)
+            strip = Strip(args.strip, args.device)
             cleanup.callback(strip.close)
             strip.check(run, wait=args.resume and args.seconds is None)
         if not run.stopped and portal is not None:
@@ -737,6 +828,19 @@ def run_session(args, profile, previous):
 
 def main():
     args = get_args()
+    if args.discover:
+        strip = Strip(None, args.device)
+        try:
+            strip.cached = None
+            end = time.monotonic() + 8.0
+            while time.monotonic() < end:
+                strip.poll(time.monotonic())
+                time.sleep(.05)
+            if not strip.address:
+                raise RuntimeError('no H6609 discovered')
+        finally:
+            strip.close()
+        return
     profile = Profile.load(args.config)
     initialize_gstreamer()
     try:

@@ -57,6 +57,29 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(private_ip('10.0.0.2'), '10.0.0.2')
 
 
+class DiscoveryTests(unittest.TestCase):
+    def test_parse_selection_and_private_address(self):
+        def payload(ip, device='b', sku='H6609'):
+            return json.dumps({'msg': {'cmd': 'scan', 'data': {'ip': ip, 'sku': sku, 'device': device}}})
+        self.assertEqual(backlight.scan_device(payload('10.0.0.2')), ('b', '10.0.0.2'))
+        self.assertIsNone(backlight.scan_device(payload('8.8.8.8')))
+        self.assertIsNone(backlight.scan_device(payload('10.0.0.2', sku='other')))
+        self.assertIsNone(backlight.scan_device(payload('10.0.0.2'), 'a'))
+        self.assertIsNone(backlight.scan_device('invalid'))
+        self.assertEqual(backlight.select_device({('b', '10.0.0.2'), ('a', '10.0.0.3')}), ('a', '10.0.0.3'))
+
+    def test_address_override_skips_discovery(self):
+        with patch.object(backlight.socket, 'socket'):
+            strip = Strip('10.0.0.2', 'pinned')
+            self.assertFalse(strip.discovering)
+            self.assertEqual(strip.address, ('10.0.0.2', 4003))
+            strip.close()
+
+    def test_five_minute_silence(self):
+        self.assertFalse(backlight.status_silent(299.9, 0))
+        self.assertTrue(backlight.status_silent(300, 0))
+
+
 class StripPresenceTests(unittest.TestCase):
     def setUp(self):
         self.control = Mock()

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install for the current KDE user. Never requests elevation or screen sharing.
-# The first install needs the strip address: GOVEE_STRIP_IP=<private-ipv4> sh scripts/install.sh
+# Discovery is the default. GOVEE_STRIP_IP optionally pins an address.
 set -eu
 cd -- "$(dirname -- "$0")/.."
 config=${XDG_CONFIG_HOME:-$HOME/.config}
@@ -12,11 +12,7 @@ if systemctl --user is-active --quiet govee-backlight.service govee-backlight-co
     printf '%s\n' 'Stop Govee Backlight or finish choosing the monitor before updating.' >&2
     exit 1
 fi
-if [ ! -e "$device_env" ]; then
-    if [ -z "${GOVEE_STRIP_IP:-}" ]; then
-        printf '%s\n' "Set GOVEE_STRIP_IP for the first install, or create $device_env." >&2
-        exit 1
-    fi
+if [ ! -e "$device_env" ] && [ -n "${GOVEE_STRIP_IP:-}" ]; then
     python3 -c 'import ipaddress, sys; ip = ipaddress.IPv4Address(sys.argv[1]); sys.exit(not ip.is_private)' "$GOVEE_STRIP_IP" ||
         { printf '%s\n' 'GOVEE_STRIP_IP must be a private IPv4 address.' >&2; exit 1; }
     install -Dm600 /dev/null "$device_env"

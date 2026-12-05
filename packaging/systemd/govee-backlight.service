@@ -4,12 +4,11 @@ PartOf=graphical-session.target
 Requisite=graphical-session.target
 After=graphical-session.target
 ConditionPathExists=%S/govee-backlight/portal-token
-ConditionPathExists=%E/govee-backlight/device.env
 
 [Service]
 Type=exec
 Environment=PYTHONPATH=%h/.local/lib/govee-backlight
-EnvironmentFile=%E/govee-backlight/device.env
+EnvironmentFile=-%E/govee-backlight/device.env
 ExecStart=/usr/bin/python -u -m govee_backlight.backlight --resume
 NoNewPrivileges=true
 UMask=0077
