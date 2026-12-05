@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Govee Backlight
+Comment=Sync the approved monitor to the Govee H6609
+Exec=/usr/bin/systemctl --user start govee-backlight.service
+Icon=preferences-desktop-color
+Terminal=false
+Categories=Utility;
+Actions=ChooseMonitor;Stop;
+
+[Desktop Action ChooseMonitor]
+Name=Choose Monitor for Automatic Start
+Exec=/usr/bin/systemctl --user start govee-backlight-configure.service
+
+[Desktop Action Stop]
+Name=Stop Screen Backlight
+Exec=/usr/bin/systemctl --user stop govee-backlight.service

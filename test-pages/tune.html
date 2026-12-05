@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Govee Backlight — Colour Tuning</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #000; overflow: hidden; }
+  body { position: relative; font: 16px system-ui, sans-serif; color: #fff; }
+  .scene { position: absolute; inset: 0; }
+  .row { display: flex; flex: 1; }
+  .cell { flex: 1; }
+  .column { display: flex; flex-direction: column; }
+  .doc { position: absolute; inset: 0; background: #f7f7f5; color: #1b1b1b; padding: 4vh 5vw; box-sizing: border-box; }
+  .doc h1 { margin: 0 0 2vh; font: 600 4vh system-ui, sans-serif; }
+  .line { height: 1.6vh; margin: 1.1vh 0; background: #d9d9d6; border-radius: .4vh; }
+  .line.short { width: 62%; }
+  .sidebar { position: absolute; inset: 0 auto 0 0; width: 9vw; background: #2f6fd0; }
+  .accent { position: absolute; inset: auto 0 0 0; height: 7vh; background: #d0342f; }
+  .swatches { position: absolute; right: 5vw; bottom: 11vh; display: flex; gap: 1vw; }
+  .swatches span { width: 5vw; height: 5vw; border-radius: 1vh; display: block; }
+  .ide { position: absolute; inset: 0; background: #10141a; padding: 5vh 6vw; box-sizing: border-box; }
+  .ide .ln { display: flex; align-items: center; gap: 1.2vw; margin: 1.5vh 0; font: 2.2vh ui-monospace, monospace; color: #4a5666; }
+  .ide .ln i { display: block; height: 1.8vh; border-radius: .3vh; }
+  .pane { position: absolute; right: 7vw; top: 8vh; width: 22vw; height: 26vh; background: #f2f2ef; }
+  .photo {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(38vw 30vh at 78% 22%, #ffd9a0 0%, #ffb25a 32%, #f08a3c 52%, #c85f2c 68%, transparent 78%),
+      radial-gradient(52vw 44vh at 22% 78%, #1f5c2a 0%, #2f7a33 34%, #4f9a3a 58%, transparent 76%),
+      linear-gradient(180deg, #0d2a52 0%, #2b6fa8 34%, #7fb6c9 58%, #d9a86a 74%, #6b4a2a 100%);
+  }
+  .skin { position: absolute; left: 46%; top: 34%; width: 12vw; height: 12vw; border-radius: 50%; background: #d8a37f; }
+  .split { position: absolute; inset: 0; background: linear-gradient(90deg, #d81b8c 0 50%, #10b1bd 50% 100%); }
+  .glow { position: absolute; left: 34%; top: 26%; width: 30vw; height: 30vw; border-radius: 50%;
+    background: radial-gradient(circle, #fffdf2 0%, #ffe9b0 40%, transparent 70%); }
+  .levels { position: absolute; inset: 0; display: flex; flex-direction: column; }
+  #hud {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    padding: 2.4vh 3vw; border-radius: 1.2vh; background: rgba(0, 0, 0, .72); text-align: center; line-height: 1.5;
+  }
+  #hud h2 { margin: 0 0 .8vh; font-size: 3vh; font-weight: 600; }
+  #hud p { margin: .4vh 0; font-size: 1.8vh; color: #cfcfcf; }
+  code { color: #8fd3ff; }
+</style>
+</head>
+<body>
+<section class="scene" id="scene-1" hidden></section>
+
+<section class="scene" id="scene-2" hidden>
+  <div class="doc">
+    <h1>Quarterly report</h1>
+    <div class="line"></div><div class="line"></div><div class="line"></div>
+    <div class="line"></div><div class="line"></div><div class="line"></div>
+    <div class="line short"></div>
+    <div class="line"></div><div class="line"></div><div class="line"></div>
+    <div class="line short"></div>
+    <div class="swatches" id="swatches"></div>
+    <div class="sidebar"></div>
+    <div class="accent"></div>
+  </div>
+</section>
+
+<section class="scene" id="scene-3" hidden>
+  <div class="ide"><div id="lines"></div><div class="pane"></div></div>
+</section>
+
+<section class="scene" id="scene-4" hidden>
+  <div class="photo"><div class="skin"></div></div>
+</section>
+
+<section class="scene" id="scene-5" hidden>
+  <div class="split"><div class="glow"></div></div>
+</section>
+
+<section class="scene" id="scene-6" hidden>
+  <div class="levels" id="levels"></div>
+</section>
+
+<section class="scene" id="scene-7" hidden></section>
+
+<div id="hud">
+  <h2 id="hud-title">Colour tuning</h2>
+  <p class="hint"><code>1</code> hues · <code>2</code> light document · <code>3</code> dark editor · <code>4</code> photo</p>
+  <p class="hint"><code>5</code> saturated video · <code>6</code> levels · <code>7</code> black</p>
+  <p class="hint"><code>F</code> fullscreen · <code>H</code> hide help · <code>Esc</code> leave fullscreen</p>
+  <p>Presets: <code>python3 preset.py previous|balanced|deep</code></p>
+</div>
+
+<script>
+const NAMES = {
+  1: 'Hue bars at 100 / 60 / 30 %', 2: 'Light document with colour accents',
+  3: 'Dark editor with syntax colour', 4: 'Photo-like content',
+  5: 'Saturated video frame', 6: 'Levels: grey ramp and saturated ramp', 7: 'Black',
+};
+const HUES = ['#e01b1b', '#e07010', '#e8c81b', '#2aa03a', '#10a0b0', '#2b46cc', '#7a28b0', '#e0b090'];
+const GREYS = ['#000000', '#404040', '#808080', '#bfbfbf', '#ffffff'];
+const SATURATED = ['#800000', '#804000', '#808000', '#008000', '#008080', '#000080', '#500080'];
+const SYNTAX = [['#7fb2ff', 18], ['#cfcfcf', 28], ['#8fe08f', 22], ['#ffcf6b', 14], ['#cfcfcf', 34],
+  ['#f0a0b0', 12], ['#8fe08f', 26], ['#9ad0ff', 16], ['#cfcfcf', 30], ['#ffcf6b', 10]];
+const SWATCHES = ['#2f6fd0', '#d0342f', '#2aa03a', '#e8c81b', '#7a28b0'];
+
+function element(tag, className, background) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (background) node.style.background = background;
+  return node;
+}
+
+function dim(hex, level) {
+  const value = parseInt(hex.slice(1), 16);
+  const channels = [(value >> 16) & 255, (value >> 8) & 255, value & 255]
+    .map((channel) => Math.round(channel * level));
+  return `rgb(${channels.join(',')})`;
+}
+
+function buildScenes() {
+  const bars = document.getElementById('scene-1');
+  const barsColumn = element('div', 'column');
+  for (const level of [1, 0.6, 0.3]) {
+    const row = element('div', 'row');
+    for (const hue of HUES) row.append(element('div', 'cell', dim(hue, level)));
+    barsColumn.append(row);
+  }
+  bars.append(barsColumn);
+
+  for (const colour of SWATCHES) {
+    const swatch = element('span', '', colour);
+    document.getElementById('swatches').append(swatch);
+  }
+
+  SYNTAX.forEach(([colour, width], index) => {
+    const line = element('div', 'ln');
+    const number = element('span');
+    number.style.width = '3vw';
+    number.textContent = String(index + 1);
+    const bar = element('i', '', colour);
+    bar.style.width = `${width}vw`;
+    line.append(number, bar);
+    document.getElementById('lines').append(line);
+  });
+
+  const levels = document.getElementById('levels');
+  for (const ramp of [GREYS, SATURATED]) {
+    const row = element('div', 'row');
+    for (const colour of ramp) row.append(element('div', 'cell', colour));
+    levels.append(row);
+  }
+}
+
+const hud = document.getElementById('hud');
+const hudTitle = document.getElementById('hud-title');
+let hideTimer = 0;
+
+function show(key) {
+  if (!NAMES[key]) return;
+  for (const section of document.querySelectorAll('.scene')) section.hidden = section.id !== `scene-${key}`;
+  hudTitle.textContent = NAMES[key];
+  hud.hidden = false;
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => { hud.hidden = true; }, 4000);
+}
+
+document.addEventListener('keydown', (event) => {
+  if (NAMES[event.key]) {
+    show(event.key);
+  } else if (event.key === 'f' || event.key === 'F') {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen();
+  } else if (event.key === 'h' || event.key === 'H') {
+    hud.hidden = !hud.hidden;
+  }
+});
+
+buildScenes();
+document.querySelectorAll('.scene').forEach((section) => { section.hidden = true; });
+</script>
+</body>
+</html>

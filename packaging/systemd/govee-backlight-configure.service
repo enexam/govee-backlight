@@ -1,0 +1,15 @@
+[Unit]
+Description=Choose the monitor for Govee H6609 backlight
+PartOf=graphical-session.target
+Requisite=graphical-session.target
+After=graphical-session.target
+Before=govee-backlight.service
+Conflicts=govee-backlight.service
+
+[Service]
+Type=exec
+Environment=PYTHONPATH=%h/.local/lib/govee-backlight
+ExecStart=/usr/bin/python -u -m govee_backlight.backlight --remember-monitor
+UMask=0077
+NoNewPrivileges=true
+TimeoutStopSec=12s

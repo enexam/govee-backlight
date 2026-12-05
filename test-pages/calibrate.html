@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Govee Backlight Test</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { background: #262626; color: #fff; display: grid; place-items: center; font: 20px system-ui, sans-serif; }
+  #help { padding: 1em; text-align: center; }
+  button { font: inherit; margin: .5em; }
+</style>
+</head>
+<body>
+<div id="help">
+  <button id="start" type="button">Enter fullscreen</button>
+  <p>1 red · 2 blue · 3 left red / right blue · 4 top green / bottom magenta · 5 black</p>
+  <p>Use Esc to leave fullscreen. Press ? to show these controls.</p>
+</div>
+<script>
+const documentRoot = document.documentElement;
+const help = document.getElementById('help');
+const patterns = {
+  '1': '#f00', '2': '#00f', '5': '#000',
+  '3': 'linear-gradient(90deg, #f00 50%, #00f 50%)',
+  '4': 'linear-gradient(180deg, #0f0 50%, #f0f 50%)',
+};
+document.getElementById('start').addEventListener('click', async () => {
+  await documentRoot.requestFullscreen();
+  help.hidden = true;
+});
+document.addEventListener('keydown', (event) => {
+  if (Object.hasOwn(patterns, event.key)) {
+    document.body.style.background = patterns[event.key];
+    help.hidden = true;
+  } else if (event.key === '?') {
+    help.hidden = false;
+  }
+});
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement) {
+    document.body.style.background = '';
+    help.hidden = false;
+  }
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Switch the colour preset of the installed Govee Backlight.
+PYTHONPATH="$HOME/.local/lib/govee-backlight${PYTHONPATH:+:$PYTHONPATH}" exec /usr/bin/python -m govee_backlight.preset "$@"

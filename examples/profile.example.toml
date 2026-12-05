@@ -1,0 +1,17 @@
+# Copy to ~/.config/govee-backlight/profile.toml and restart the service.
+# Built-in defaults, tuned for balanced desktop/gaming use. Numeric range:
+# Colors are sent continuously at `fps`, like the desktop app; there is no
+# change-gated sending, because a sparse stream makes the strip blink.
+fps = 24                   # 10–60; 60 is experimental and loads the strip more
+brightness = 0.65          # 0.05–1.0, relative to the encoded color
+saturation = 1.30          # 0–2.0; 1.0 = unmodified, 0 = grayscale
+gamma = 1.20               # 0.5–2.0; >1 darkens midtones, <1 lifts them
+smoothing_ms = 85          # 0–500; softer small changes, 0 = no smoothing
+black_hold_ms = 150        # 0–1000; ignore an isolated near-black frame, 0 = never hold
+fast_delta = 48            # 1–255; large RGB jumps bypass smoothing
+black_bars = true          # compensate for stable, symmetric horizontal bars
+limit_source_fps = true    # request the same rate from PipeWire; disable if incompatible
+left_y_offset = 0.0        # -0.25–0.25; negative samples higher on the left edge
+right_y_offset = 0.0       # -0.25–0.25; positive samples lower on the right edge
+top_x_offset = 0.0         # -0.25–0.25; positive samples farther right on the top edge
+bottom_x_offset = 0.0      # -0.25–0.25; positive samples farther right on the bottom edge

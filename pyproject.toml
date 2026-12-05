@@ -1,0 +1,13 @@
+[project]
+name = "govee-backlight"
+version = "0.1.0"
+description = "KDE Wayland screen backlight for the Govee H6609 over the local network"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+# Runtime uses the system PyGObject, GStreamer and PipeWire packages; see README.md.
+dependencies = []
+
+[tool.ruff]
+line-length = 120
+src = ["src"]

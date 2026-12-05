@@ -1,0 +1,20 @@
+[Unit]
+Description=Govee H6609 screen backlight
+PartOf=graphical-session.target
+Requisite=graphical-session.target
+After=graphical-session.target
+ConditionPathExists=%S/govee-backlight/portal-token
+ConditionPathExists=%E/govee-backlight/device.env
+
+[Service]
+Type=exec
+Environment=PYTHONPATH=%h/.local/lib/govee-backlight
+EnvironmentFile=%E/govee-backlight/device.env
+ExecStart=/usr/bin/python -u -m govee_backlight.backlight --resume
+NoNewPrivileges=true
+UMask=0077
+# Expected losses (strip off, sleep, firewall reload) are handled in-process;
+# this only covers an unexpected exit so the strip is not left unsynced.
+Restart=on-failure
+RestartSec=15s
+TimeoutStopSec=12s

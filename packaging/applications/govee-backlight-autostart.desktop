@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Govee Backlight on Login
+Comment=Start with the monitor previously approved through KDE
+Exec=/usr/bin/systemctl --user --no-block start govee-backlight.service
+OnlyShowIn=KDE;
+Terminal=false
