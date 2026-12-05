@@ -60,6 +60,17 @@ The H6609 has 36 groups of three LEDs: 12 on each long edge and six on each shor
 
 Slots 22, 17 and 6 are the shared corners. The map was derived from a repeated color pattern, not from a one-slot-at-a-time test.
 
+## Protocol
+
+The protocol was decoded from Govee Desktop's DreamView traffic and confirmed against the strip. Firmware tested: Wi-Fi `1.06.24`, BLE `3.00.05`.
+
+- **Transport:** JSON over UDP to the strip's port 4003. Status replies arrive on local port 4002. Color and mode commands use `{"msg":{"cmd":"razer","data":{"pt":"<base64>"}}}`.
+- **Mode:** `B1 01` (`bb0001b1010a`) enables streaming and `B1 00` (`bb0001b1000b`) disables it. `B4` frames alone do nothing until streaming is enabled.
+- **Colors:** `BB 00 86 B4 00 21` followed by 33 records of `R G B flag` and a checksum. The XOR of the whole frame is zero. The flag is `02` for records 6, 17 and 22 and `01` otherwise; its meaning is unknown, so it is preserved.
+- **Status:** `{"msg":{"cmd":"devStatus","data":{}}}` returns `onOff` and the color temperature. The strip drops some status replies while it streams.
+
+The community [Govee LAN protocol notes](https://github.com/damient/govee-toolkit/blob/main/docs/protocol/lan.md) also document `B4`.
+
 ## Tuning
 
 ### Presets
