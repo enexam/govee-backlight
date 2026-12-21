@@ -134,7 +134,8 @@ class StripPresenceTests(unittest.TestCase):
             self.assertEqual([self.strip.still_online(t) for t in range(6)],
                              [True, True, True, True, True, False])
 
-    def test_late_power_on_does_not_exhaust_the_resume_wait(self):
+    def test_late_power_on_starts_a_fresh_silence_timeout(self):
+        self.strip.last_reply = 0
         run = Mock(stopped=False)
         glib = Mock()
         tick = None
@@ -153,10 +154,13 @@ class StripPresenceTests(unittest.TestCase):
         glib.timeout_add.side_effect = register
         run.loop.run.side_effect = loop
         with (patch.object(backlight, 'GLib', glib, create=True),
-              patch.object(backlight.time, 'monotonic', side_effect=[0, 0, 2, 20, 60, 120]),
+              patch.object(backlight.time, 'monotonic', side_effect=[0, 0, 2, 20, 60, 600]),
               patch.object(self.strip, 'poll', side_effect=['off', 'missed', None, 'off', 'on']) as poll):
             self.strip.check(run, wait=True)
-        poll.assert_called_with(120)
+        poll.assert_called_with(600)
+        self.assertFalse(backlight.status_silent(600, self.strip.last_reply))
+        self.assertFalse(backlight.status_silent(899.9, self.strip.last_reply))
+        self.assertTrue(backlight.status_silent(900, self.strip.last_reply))
         run.loop.quit.assert_called_once()
         glib.MainContext.default().find_source_by_id.return_value.destroy.assert_called_once()
         self.control.sendto.assert_not_called()
