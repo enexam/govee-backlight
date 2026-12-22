@@ -280,6 +280,8 @@ class Strip:
                 failure = error
                 run.loop.quit()
                 return False
+            if ready:
+                self.last_reply = now
             if ready or (not wait and now - started >= (8.0 if self.discovering else 5.0)):
                 run.loop.quit()
                 return False
