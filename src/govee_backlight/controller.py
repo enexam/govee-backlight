@@ -14,6 +14,7 @@ from .backlight import (
     DEFAULT_CONFIG,
     NETWORK_ERRORS,
     OFFLINE_MAX_REPLIES,
+    GrantError,
     Portal,
     Run,
     Strip,
@@ -203,6 +204,8 @@ class Controller:
             self.screen_blocked, self.screen_failures, self.screen_retry = False, 0, 0.0
             if mode == SCREEN and self.capture_run is None:
                 self.screen_state = 'starting'
+        if self.room.mode != SCREEN and self.capture_run is None:
+            self.screen_state = 'off'
         log(f'Selected: {mode}.')
         self.update()
 
@@ -305,6 +308,10 @@ class Controller:
                     # Capture gets no strip: this controller stays the only writer.
                     capture_with_fallback(run, remote, None, None, self.profile, on_colors=self.on_colors)
             failure = run.error
+        except GrantError as error:
+            # KDE already opened its chooser once. A retry would only open it again.
+            self.screen_failures = CAPTURE_ATTEMPTS
+            failure = str(error)
         except (RuntimeError, OSError, backlight.GLib.Error) as error:
             failure = str(error)
         finally:

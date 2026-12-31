@@ -488,7 +488,7 @@ class Portal:
             info = self.request('Start', '(osa{sv})', (self.session, ''), {}, timeout=5 if previous else 90)
         except RuntimeError as error:
             if previous:
-                raise RuntimeError('could not resume the saved monitor; run Choose Monitor for Automatic Start') from error
+                raise GrantError('could not resume the saved monitor; run Choose Monitor for Automatic Start') from error
             raise
         if info is None or self.run.stopped:
             return None
@@ -519,6 +519,10 @@ class Portal:
             # Can already be closed by user, lock, or compositor.
             with suppress(GLib.Error):
                 self.call(PORTAL, self.session, 'org.freedesktop.portal.Session', 'Close')
+
+
+class GrantError(RuntimeError):
+    """KDE did not restore the saved monitor without asking."""
 
 
 def make_pipeline(remote, profile):
