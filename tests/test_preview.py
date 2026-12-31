@@ -8,12 +8,19 @@ from govee_backlight import preview
 class PreviewTests(unittest.TestCase):
     def setUp(self):
         self.strip = Mock()
-        self.pc = Mock()
-        self.session = preview.Preview(delay_ms=0)
+        self.pc, self.fans = Mock(), Mock()
+        self.session = self.uniform(0)
+
+    @staticmethod
+    def uniform(delay_ms):
+        return preview.Preview(dict.fromkeys(preview.DEVICES, delay_ms))
+
+    def write(self, name, color):
+        {preview.GPU: self.pc, preview.BOARD: self.fans}[name](color)
 
     def tick(self, now, status=None):
         self.strip.poll.return_value = status
-        self.session.tick(self.strip, self.pc, now)
+        self.session.tick(self.strip, self.write, now)
 
     def test_wait_for_power_then_keep_strip_streaming_without_rewriting_pc(self):
         self.tick(0)
@@ -71,24 +78,46 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(self.session.key, '1')
 
     def test_delayed_alarm_edges_including_return(self):
-        self.session = preview.Preview()
+        self.session = self.uniform(150)
         self.tick(0, 'on')
         self.session.select('5', 1)
         self.session.adjust_delay('+')  # Applies only to the next alarm.
-        self.assertEqual(self.session.delay_ms, 175)
+        self.assertEqual(set(self.session.delays_ms.values()), {175})
         for index in range(7):
             at = 1 + index / 2
             self.tick(at)
-            self.session.flush_pc(self.pc, at + .149)
+            self.session.flush_pc(self.write, at + .149)
             self.assertEqual(self.pc.call_count, index + 1)
-            self.session.flush_pc(self.pc, at + .150)
+            self.session.flush_pc(self.write, at + .150)
             self.assertEqual(self.pc.call_count, index + 2)
         self.assertEqual(self.pc.call_args_list, [call((255, 255, 255))]
                          + [call((86, 0, 0)), call(preview.BLACK)] * 3 + [call((255, 255, 255))])
 
+    def test_calibrated_gpu_and_fan_delays_are_independent(self):
+        self.session = preview.Preview()
+        writes = []
+        self.session.select('5', 0)
+        self.strip.poll.return_value = 'on'
+        for ms in range(3400):
+            self.session.flush_pc(lambda name, color, ms=ms: writes.append((name, color, ms)), ms / 1000)
+            if ms % 50 == 0:
+                self.session.tick(self.strip, lambda name, color, ms=ms: writes.append((name, color, ms)), ms / 1000)
+        for name, delay in ((preview.GPU, 302), (preview.BOARD, 273)):
+            times = [ms for output, _, ms in writes if output == name]
+            self.assertEqual(len(times), 7)
+            for index, at in enumerate(times):
+                self.assertAlmostEqual(at, index * 500 + delay, delta=1)
+
+    def test_adjustment_keeps_the_gap_at_the_limits(self):
+        self.session = preview.Preview()
+        for key in '-' * 40 + '+' * 80:
+            self.session.adjust_delay(key)
+            self.assertEqual(self.session.delays_ms[preview.GPU] - self.session.delays_ms[preview.BOARD], 29)
+            self.assertTrue(all(0 <= delay <= 750 for delay in self.session.delays_ms.values()))
+
     def test_switch_and_blackout_cancel_pending_blinks(self):
         for switch in (False, True):
-            self.session = preview.Preview(delay_ms=750)
+            self.session = self.uniform(750)
             self.pc.reset_mock()
             self.tick(0, 'on')
             self.session.select('5', 1)
@@ -96,7 +125,7 @@ class PreviewTests(unittest.TestCase):
             if not switch:
                 self.session.select('0', 1.5)
             self.tick(1.5, 'off' if switch else None)
-            self.session.flush_pc(self.pc, 3)
+            self.session.flush_pc(self.write, 3)
             self.assertEqual(self.pc.call_args_list, [call((255, 255, 255)), call(preview.BLACK)])
 
     @patch('govee_backlight.preview.select.select', return_value=([], [], []))
@@ -106,7 +135,7 @@ class PreviewTests(unittest.TestCase):
         self.session.select('5', 1)
         self.tick(1, 'on')
         self.pc.assert_not_called()
-        self.assertFalse(self.session.wait_for_key(0, self.pc, 1 + 1 / 24))
+        self.assertFalse(self.session.wait_for_key(0, self.write, 1 + 1 / 24))
         self.assertAlmostEqual(wait.call_args_list[0].args[3], .025)
         self.pc.assert_called_once_with((86, 0, 0))
         self.strip.send.assert_called_once()

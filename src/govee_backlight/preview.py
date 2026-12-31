@@ -28,13 +28,15 @@ SCENES = {
     '5': ('Among Us · emergency (three red blinks)', (172, 0, 0), (86, 0, 0)),
     '0': ('Blackout', BLACK, BLACK),
 }
+GPU = 'ASRock Radeon RX 9070 XT Steel Legend'
 BOARD = 'ASRock X870 Pro RS'
-DEVICES = ('ASRock Radeon RX 9070 XT Steel Legend', BOARD)
+DEVICES = (GPU, BOARD)
 ALARM_BLINKS = 3
 BLINK_SECONDS = 1.0
 PORT = 16742
 FPS = 24
-DEFAULT_DELAY_MS = 150  # Trial value, not a measured latency.
+# Median lag of the strip behind each output, from 12 blink edges filmed at 240 fps.
+DELAYS_MS = {GPU: 302, BOARD: 273}
 
 
 def scene(key, elapsed):
@@ -50,35 +52,46 @@ def direct_color(name, rgb):
     return (g, r, b) if name == BOARD else rgb
 
 
+def delay_text(delays_ms):
+    return f'GPU {delays_ms[GPU]} ms, fans {delays_ms[BOARD]} ms'
+
+
 class Preview:
-    def __init__(self, delay_ms=DEFAULT_DELAY_MS):
-        self.delay_ms = delay_ms
-        self.alarm_delay = 0
-        self.pending = deque()
+    def __init__(self, delays_ms=DELAYS_MS):
+        self.delays_ms = dict(delays_ms)
+        self.alarm_delays: dict[str, float] = dict.fromkeys(DEVICES, 0)
+        self.pending: dict[str, deque] = {name: deque() for name in DEVICES}
         self.key = '1'
         self.previous = '1'
         self.since = 0
         self.power = None
         self.off = 0
-        self.last_pc = None
+        self.last_pc: dict[str, tuple | None] = dict.fromkeys(DEVICES)
 
     def adjust_delay(self, key):
         step = -25 if key == '-' else 25
-        self.delay_ms = max(0, min(750, self.delay_ms + step))
+        # Shift both outputs together, and keep the calibrated gap between them.
+        if all(0 <= delay + step <= 750 for delay in self.delays_ms.values()):
+            self.delays_ms = {name: delay + step for name, delay in self.delays_ms.items()}
+
+    def clear_pending(self):
+        for queue in self.pending.values():
+            queue.clear()
 
     def select(self, key, now):
-        self.pending.clear()
-        self.alarm_delay = self.delay_ms / 1000 if key == '5' else 0
+        self.clear_pending()
+        self.alarm_delays = {name: ms / 1000 if key == '5' else 0 for name, ms in self.delays_ms.items()}
         if self.key != '5':
             self.previous = self.key
         self.key, self.since = key, now
 
     def flush_pc(self, write_pc, now):
-        while self.pending and self.pending[0][0] <= now:
-            _, color = self.pending.popleft()
-            if color != self.last_pc:
-                write_pc(color)
-                self.last_pc = color
+        for name, queue in self.pending.items():
+            while queue and queue[0][0] <= now:
+                _, color = queue.popleft()
+                if color != self.last_pc[name]:
+                    write_pc(name, color)
+                    self.last_pc[name] = color
 
     def tick(self, strip, write_pc, now):
         status = strip.poll(now)
@@ -103,18 +116,19 @@ class Preview:
         if self.power:
             strip.send([wall] * 33)
         else:
-            self.pending.clear()
+            self.clear_pending()
             pc = BLACK
-        requested = self.pending[-1][1] if self.pending else self.last_pc
-        if pc != requested:
-            delay = self.alarm_delay if alarm and self.power else 0
-            self.pending.append((now + delay, pc))
+        for name, queue in self.pending.items():
+            requested = queue[-1][1] if queue else self.last_pc[name]
+            if pc != requested:
+                delay = self.alarm_delays[name] if alarm and self.power else 0
+                queue.append((now + delay, pc))
         self.flush_pc(write_pc, now)
 
     def wait_for_key(self, fd, write_pc, next_frame):
-        # Wake between 24 Hz strip frames, so 25 ms adjustments actually work.
+        # Wake between 24 Hz strip frames, so PC delays are not rounded to a frame.
         while True:
-            wake = min(next_frame, self.pending[0][0]) if self.pending else next_frame
+            wake = min([next_frame, *(queue[0][0] for queue in self.pending.values() if queue)])
             if select.select([fd], [], [], max(0, wake - time.monotonic()))[0]:
                 return True
             now = time.monotonic()
@@ -182,13 +196,12 @@ def discover_desktop(stack):
 def desktop(stack):
     from openrgb.utils import RGBColor
 
-    targets = discover_desktop(stack)
-    for device in targets:
+    targets = {device.name: device for device in discover_desktop(stack)}
+    for device in targets.values():
         device.set_mode('Direct')
 
-    def write_pc(rgb):
-        for device in targets:
-            device.set_color(RGBColor(*direct_color(device.name, rgb)), fast=True)
+    def write_pc(name, rgb):
+        targets[name].set_color(RGBColor(*direct_color(name, rgb)), fast=True)
 
     return write_pc
 
@@ -234,7 +247,7 @@ def run(stack):
     strip = open_strip(stack)
     for key, (name, _, _) in SCENES.items():
         print(f'  {key}  {name}')
-    print(f'  +/-  PC delay for next alarm: {DEFAULT_DELAY_MS} ms (+ if PC blinks first, - if wall blinks first)')
+    print(f'  +/-  PC delay for next alarm: {delay_text(DELAYS_MS)} (+ if PC blinks first, - if wall blinks first)')
     print('  Q  Restore and quit (automatic after 10 minutes)')
     fd = sys.stdin.fileno()
     stack.callback(termios.tcsetattr, fd, termios.TCSANOW, termios.tcgetattr(fd))
@@ -258,7 +271,7 @@ def run(stack):
                 return
             if key in ('+', '=', '-'):
                 preview.adjust_delay(key)
-                print(f'Next alarm: PC delay {preview.delay_ms} ms · Press 5 to test', flush=True)
+                print(f'Next alarm: PC delay {delay_text(preview.delays_ms)} · Press 5 to test', flush=True)
             elif key in SCENES:
                 preview.select(key, time.monotonic())
 
