@@ -1,0 +1,78 @@
+import unittest
+from contextlib import ExitStack
+from unittest.mock import Mock, call, patch
+
+from govee_backlight import preview
+
+
+class PreviewTests(unittest.TestCase):
+    def setUp(self):
+        self.strip = Mock()
+        self.pc = Mock()
+        self.session = preview.Preview()
+
+    def tick(self, now, status=None):
+        self.strip.poll.return_value = status
+        self.session.tick(self.strip, self.pc, now)
+
+    def test_wait_for_power_then_keep_strip_streaming_without_rewriting_pc(self):
+        self.tick(0)
+        self.strip.send.assert_not_called()
+        self.pc.assert_not_called()
+        self.tick(1, 'on')
+        self.tick(2, 'on')
+        self.strip.enable.assert_called_once()
+        self.assertEqual(self.strip.send.call_args_list, [call([preview.WARM] * 33)] * 2)
+        self.pc.assert_called_once_with((255, 255, 255))
+        self.session.select('2', 3)
+        self.tick(3)
+        self.strip.send.assert_called_with([preview.WARM] * 33)
+        self.pc.assert_called_with((255, 171, 104))
+
+    def test_confirm_power_switch_but_ignore_misses(self):
+        self.tick(0, 'on')
+        self.tick(2, 'off')
+        self.tick(4, 'missed')
+        self.tick(6, 'off')
+        self.assertTrue(self.session.power)
+        self.tick(8, 'off')
+        self.pc.assert_called_with(preview.BLACK)
+        self.assertEqual(self.strip.send.call_count, 4)
+        self.session.select('3', 9)
+        self.tick(10, 'missed')
+        self.assertEqual(self.pc.call_count, 2)
+        self.tick(12, 'on')
+        self.assertEqual(self.strip.enable.call_count, 2)
+        self.pc.assert_called_with(preview.scene('3', 3)[1])
+
+    def test_alarm_returns_to_previous_scene_and_blackout_interrupts(self):
+        self.session.select('4', 0)
+        self.session.select('5', 1)
+        self.tick(2, 'on')
+        self.pc.assert_called_with((86, 1, 0))
+        self.tick(7)
+        self.assertEqual(self.session.key, '4')
+        self.session.select('5', 8)
+        self.tick(9)
+        self.session.select('0', 9.01)
+        self.tick(9.01)
+        self.pc.assert_called_with(preview.BLACK)
+        self.strip.send.assert_called_with([preview.BLACK] * 33)
+
+    def test_pc_write_budget(self):
+        self.session.select('5', 0)
+        for index in range(24):
+            self.tick(index / 24, 'on')
+        self.assertEqual(self.strip.send.call_count, 24)
+        self.assertLessEqual(self.pc.call_count, 8)
+
+    @patch('govee_backlight.preview.subprocess.run')
+    @patch('govee_backlight.preview.subprocess.check_output', side_effect=['active', 'inactive'])
+    def test_restore_only_active_services_after_error(self, show, run):
+        with self.assertRaises(RuntimeError), ExitStack() as stack:
+            preview.pause_service(stack, 'active.service')
+            preview.pause_service(stack, 'inactive.service')
+            raise RuntimeError('No hardware')
+        self.assertEqual(run.call_args_list, [
+            call(['systemctl', '--user', action, 'active.service'], check=True) for action in ('stop', 'start')
+        ])

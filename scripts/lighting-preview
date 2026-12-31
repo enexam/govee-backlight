@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$(realpath "$0")")/.."
+export PYTHONPATH="$PWD/src"
+exec uv run --no-project --with openrgb-python==0.3.8 python -m govee_backlight.preview "$@"
