@@ -11,6 +11,7 @@ import sys
 import termios
 import time
 import tty
+from collections import deque
 from contextlib import ExitStack
 
 from .backlight import OFFLINE_MAX_REPLIES, STATE_DIR, Strip, private_ip
@@ -32,6 +33,7 @@ ALARM_BLINKS = 3
 BLINK_SECONDS = 1.0
 PORT = 16742
 FPS = 24
+DEFAULT_DELAY_MS = 150  # Trial value, not a measured latency.
 
 
 def scene(key, elapsed):
@@ -48,7 +50,10 @@ def direct_color(name, rgb):
 
 
 class Preview:
-    def __init__(self):
+    def __init__(self, delay_ms=DEFAULT_DELAY_MS):
+        self.delay_ms = delay_ms
+        self.alarm_delay = 0
+        self.pending = deque()
         self.key = '1'
         self.previous = '1'
         self.since = 0
@@ -56,10 +61,23 @@ class Preview:
         self.off = 0
         self.last_pc = None
 
+    def adjust_delay(self, key):
+        step = -25 if key == '-' else 25
+        self.delay_ms = max(0, min(750, self.delay_ms + step))
+
     def select(self, key, now):
+        self.pending.clear()
+        self.alarm_delay = self.delay_ms / 1000 if key == '5' else 0
         if self.key != '5':
             self.previous = self.key
         self.key, self.since = key, now
+
+    def flush_pc(self, write_pc, now):
+        while self.pending and self.pending[0][0] <= now:
+            _, color = self.pending.popleft()
+            if color != self.last_pc:
+                write_pc(color)
+                self.last_pc = color
 
     def tick(self, strip, write_pc, now):
         status = strip.poll(now)
@@ -76,17 +94,32 @@ class Preview:
             self.off = 0  # Silence is not a switch press.
         if self.power is None:
             return
-        if self.key == '5' and now - self.since >= ALARM_BLINKS * BLINK_SECONDS:
-            self.select(self.previous, now)
+        alarm = self.key == '5'
+        if alarm and now - self.since >= ALARM_BLINKS * BLINK_SECONDS:
+            # The return to the original scene is also a timed edge.
+            self.key = self.previous
         wall, pc = scene(self.key, now - self.since)
         if self.power:
             strip.send([wall] * 33)
         else:
+            self.pending.clear()
             pc = BLACK
-        # Send each cut immediately. Only the strip needs a continuous stream.
-        if pc != self.last_pc:
-            write_pc(pc)
-            self.last_pc = pc
+        requested = self.pending[-1][1] if self.pending else self.last_pc
+        if pc != requested:
+            delay = self.alarm_delay if alarm and self.power else 0
+            self.pending.append((now + delay, pc))
+        self.flush_pc(write_pc, now)
+
+    def wait_for_key(self, fd, write_pc, next_frame):
+        # Wake between 24 Hz strip frames, so 25 ms adjustments actually work.
+        while True:
+            wake = min(next_frame, self.pending[0][0]) if self.pending else next_frame
+            if select.select([fd], [], [], max(0, wake - time.monotonic()))[0]:
+                return True
+            now = time.monotonic()
+            if now >= next_frame:
+                return False
+            self.flush_pc(write_pc, now)
 
 
 def stop_server(server):
@@ -187,6 +220,7 @@ def run(stack):
     stack.callback(strip.close)
     for key, (name, _, _) in SCENES.items():
         print(f'  {key}  {name}')
+    print(f'  +/-  PC delay for next alarm: {DEFAULT_DELAY_MS} ms (+ if PC blinks first, - if wall blinks first)')
     print('  Q  Restore and quit (automatic after 10 minutes)')
     fd = sys.stdin.fileno()
     stack.callback(termios.tcsetattr, fd, termios.TCSANOW, termios.tcgetattr(fd))
@@ -204,11 +238,14 @@ def run(stack):
         if label != last:
             print('→', label, flush=True)
             last = label
-        if select.select([fd], [], [], max(0, now + 1 / FPS - time.monotonic()))[0]:
+        if preview.wait_for_key(fd, write_pc, now + 1 / FPS):
             key = os.read(fd, 1).decode('ascii', 'ignore').lower()
             if key in ('', 'q', '\x04'):
                 return
-            if key in SCENES:
+            if key in ('+', '=', '-'):
+                preview.adjust_delay(key)
+                print(f'Next alarm: PC delay {preview.delay_ms} ms · Press 5 to test', flush=True)
+            elif key in SCENES:
                 preview.select(key, time.monotonic())
 
 

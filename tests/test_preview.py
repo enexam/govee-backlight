@@ -9,7 +9,7 @@ class PreviewTests(unittest.TestCase):
     def setUp(self):
         self.strip = Mock()
         self.pc = Mock()
-        self.session = preview.Preview()
+        self.session = preview.Preview(delay_ms=0)
 
     def tick(self, now, status=None):
         self.strip.poll.return_value = status
@@ -69,6 +69,47 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(self.pc.call_args_list, [call((86, 0, 0)), call(preview.BLACK)] * 3)
         self.tick(3)
         self.assertEqual(self.session.key, '1')
+
+    def test_delayed_alarm_edges_including_return(self):
+        self.session = preview.Preview()
+        self.tick(0, 'on')
+        self.session.select('5', 1)
+        self.session.adjust_delay('+')  # Applies only to the next alarm.
+        self.assertEqual(self.session.delay_ms, 175)
+        for index in range(7):
+            at = 1 + index / 2
+            self.tick(at)
+            self.session.flush_pc(self.pc, at + .149)
+            self.assertEqual(self.pc.call_count, index + 1)
+            self.session.flush_pc(self.pc, at + .150)
+            self.assertEqual(self.pc.call_count, index + 2)
+        self.assertEqual(self.pc.call_args_list, [call((255, 255, 255))]
+                         + [call((86, 0, 0)), call(preview.BLACK)] * 3 + [call((255, 255, 255))])
+
+    def test_switch_and_blackout_cancel_pending_blinks(self):
+        for switch in (False, True):
+            self.session = preview.Preview(delay_ms=750)
+            self.pc.reset_mock()
+            self.tick(0, 'on')
+            self.session.select('5', 1)
+            self.tick(1, 'off' if switch else None)
+            if not switch:
+                self.session.select('0', 1.5)
+            self.tick(1.5, 'off' if switch else None)
+            self.session.flush_pc(self.pc, 3)
+            self.assertEqual(self.pc.call_args_list, [call((255, 255, 255)), call(preview.BLACK)])
+
+    @patch('govee_backlight.preview.select.select', return_value=([], [], []))
+    @patch('govee_backlight.preview.time.monotonic', side_effect=[1, 1.025, 1.025, 1.042])
+    def test_pc_wakes_between_strip_frames(self, clock, wait):
+        self.session.adjust_delay('+')
+        self.session.select('5', 1)
+        self.tick(1, 'on')
+        self.pc.assert_not_called()
+        self.assertFalse(self.session.wait_for_key(0, self.pc, 1 + 1 / 24))
+        self.assertAlmostEqual(wait.call_args_list[0].args[3], .025)
+        self.pc.assert_called_once_with((86, 0, 0))
+        self.strip.send.assert_called_once()
 
     def test_neon_is_steady_and_cuts_are_immediate(self):
         self.tick(0, 'on')
