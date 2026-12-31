@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$(realpath "$0")")/.."
+export PYTHONPATH="$PWD/src"
+case " $* " in
+    *' --timing capture '*|*' --timing=capture '*|*' --timing sample '*|*' --timing=sample '*)
+        exec /usr/bin/python3 -m govee_backlight.preview "$@"
+        ;;
+    *' --timing direct '*|*' --timing=direct '*)
+        exec uv run --python /usr/bin/python3 --no-project --with openrgb-python==0.3.8 \
+            python -m govee_backlight.preview "$@"
+        ;;
+esac
+exec uv run --no-project --with openrgb-python==0.3.8 python -m govee_backlight.preview "$@"

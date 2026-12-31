@@ -291,7 +291,7 @@ class Strip:
         if run.stopped:
             return
         if wait:
-            print('Waiting for strip discovery and power on; no screen capture while waiting.' if self.discovering else
+            print('Waiting for strip discovery and power on; no screen capture while waiting.' if self.address is None else
                   f'Waiting for strip {self.address[0]} to report power on; no screen capture while waiting.')
         if tick():
             timer = GLib.timeout_add(250, tick)
@@ -304,21 +304,25 @@ class Strip:
             raise failure
         if run.stopped:
             return
-        if not ready:
+        if not ready or self.address is None:
             raise RuntimeError(f'strip {self.address[0] if self.address else "not discovered"} is off or unreachable; '
                                'check power, Wi-Fi, the address and inbound UDP 4002')
         print(f'Strip {self.address[0]} reports power on.')
 
     def send(self, colors):
+        if self.address is None:
+            raise RuntimeError('Cannot send colors before discovering the strip.')
         self.sock.sendto(b4(colors), self.address)
 
     def enable(self):
+        if self.address is None:
+            raise RuntimeError('Cannot enable streaming before discovering the strip.')
         self.sock.sendto(command(0xB1, b'\x01'), self.address)
         self.enabled = True
 
     def close(self):
         try:
-            if self.enabled:
+            if self.enabled and self.address is not None:
                 self.sock.sendto(command(0xB1, b'\x00'), self.address)
                 print('Sent streaming-mode disable; no Govee Home settings were overwritten.')
         except OSError as error:
@@ -552,7 +556,7 @@ class SourceNegotiationError(RuntimeError):
     """The source could not negotiate the requested framerate."""
 
 
-def capture(run, remote, strip, seconds, profile):
+def capture(run, remote, strip, seconds, profile, *, on_ready=None):
     pipeline = make_pipeline(remote, profile)
     sink = pipeline.get_by_name('colors')
     bus = pipeline.get_bus()
@@ -627,7 +631,8 @@ def capture(run, remote, strip, seconds, profile):
                     strip.enable()
             frames += 1
             latest = colors
-            flush(seen)
+            if flush(seen) and frames == 1 and on_ready is not None:
+                on_ready(profile)
         except OSError as error:
             if strip is not None and error.errno in NETWORK_ERRORS:
                 strip_lost(strip, f'color send failed: {errno.errorcode.get(error.errno, error.errno)}')
@@ -742,13 +747,13 @@ def capture(run, remote, strip, seconds, profile):
         raise SourceNegotiationError(negotiation_failure)
 
 
-def capture_with_fallback(run, remote, strip, seconds, profile):
+def capture_with_fallback(run, remote, strip, seconds, profile, *, on_ready=None):
     try:
-        capture(run, remote, strip, seconds, profile)
+        capture(run, remote, strip, seconds, profile, on_ready=on_ready)
     except SourceNegotiationError:
         if not run.stopped:
             print('PipeWire did not negotiate the source cap. Falling back to downstream rate limiting.')
-            capture(run, remote, strip, seconds, replace(profile, limit_source_fps=False))
+            capture(run, remote, strip, seconds, replace(profile, limit_source_fps=False), on_ready=on_ready)
 
 
 def private_ip(text):
