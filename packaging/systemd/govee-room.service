@@ -1,0 +1,23 @@
+[Unit]
+Description=Room light controller for the Govee strip and PC
+PartOf=graphical-session.target
+# At login, let the one-shot PC profile finish before this unit opens OpenRGB.
+After=graphical-session.target openrgb-profile.service
+# Both units write to the strip.
+Conflicts=govee-backlight.service
+
+[Service]
+Type=exec
+Environment=PYTHONPATH=%h/.local/lib/govee-backlight:%h/.local/lib/govee-backlight/vendor
+EnvironmentFile=-%E/govee-backlight/device.env
+ExecStart=/usr/bin/python3 -u -m govee_backlight.controller run
+NoNewPrivileges=true
+UMask=0077
+Restart=on-failure
+RestartSec=15s
+# Signal only the controller, so it can release OpenRGB and restore TrueWhite.
+KillMode=mixed
+TimeoutStopSec=90s
+
+[Install]
+WantedBy=graphical-session.target

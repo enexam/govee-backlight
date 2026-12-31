@@ -19,7 +19,7 @@ Two consecutive off replies from the strip darken the PC. A missed reply does no
 
 ## Target behaviour beyond the preview
 
-One controller owns both outputs. Work uses a warm, steady wall and a visible white PC by default. Compare matching warmth before changing the PC default. All games need automatic scene-aware ambience, including games without a custom profile. Keep the PC mostly dark. Allow total darkness. Use the PC to reinforce the room lighting rather than display telemetry. Preserve the strip switch as the master switch.
+The [room controller](room-controller.md) owns both outputs. Work uses a warm, steady wall and a visible white PC by default. Compare matching warmth before changing the PC default. All games need automatic scene-aware ambience, including games without a custom profile. Keep the PC mostly dark. Allow total darkness. Use the PC to reinforce the room lighting rather than display telemetry. Preserve the strip switch as the master switch.
 
 Prioritize Among Us, Portal 2 and Cyberpunk 2077. Minecraft and Reentry can use environmental integrations. Defer KSP. Music from system audio has low priority.
 

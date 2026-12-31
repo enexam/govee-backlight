@@ -556,7 +556,7 @@ class SourceNegotiationError(RuntimeError):
     """The source could not negotiate the requested framerate."""
 
 
-def capture(run, remote, strip, seconds, profile, *, on_ready=None):
+def capture(run, remote, strip, seconds, profile, *, on_ready=None, on_colors=None):
     pipeline = make_pipeline(remote, profile)
     sink = pipeline.get_by_name('colors')
     bus = pipeline.get_bus()
@@ -631,6 +631,8 @@ def capture(run, remote, strip, seconds, profile, *, on_ready=None):
                     strip.enable()
             frames += 1
             latest = colors
+            if on_colors is not None:
+                on_colors(colors)
             if flush(seen) and frames == 1 and on_ready is not None:
                 on_ready(profile)
         except OSError as error:
@@ -747,13 +749,14 @@ def capture(run, remote, strip, seconds, profile, *, on_ready=None):
         raise SourceNegotiationError(negotiation_failure)
 
 
-def capture_with_fallback(run, remote, strip, seconds, profile, *, on_ready=None):
+def capture_with_fallback(run, remote, strip, seconds, profile, *, on_ready=None, on_colors=None):
     try:
-        capture(run, remote, strip, seconds, profile, on_ready=on_ready)
+        capture(run, remote, strip, seconds, profile, on_ready=on_ready, on_colors=on_colors)
     except SourceNegotiationError:
         if not run.stopped:
             print('PipeWire did not negotiate the source cap. Falling back to downstream rate limiting.')
-            capture(run, remote, strip, seconds, replace(profile, limit_source_fps=False), on_ready=on_ready)
+            capture(run, remote, strip, seconds, replace(profile, limit_source_fps=False),
+                    on_ready=on_ready, on_colors=on_colors)
 
 
 def private_ip(text):

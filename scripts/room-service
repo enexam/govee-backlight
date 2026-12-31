@@ -1,0 +1,89 @@
+#!/bin/sh
+# Switch login startup between the room controller and the separate Govee and OpenRGB services.
+#   room-service enable    start the room controller now and at login
+#   room-service disable   return to the services and startup settings recorded by `enable`
+# Run from the checkout after scripts/install.sh. Never requests elevation.
+set -eu
+cd -- "$(dirname -- "$(realpath -- "$0")")/.."
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+state=${XDG_STATE_HOME:-$HOME/.local/state}/govee-backlight/previous-services
+lib=$HOME/.local/lib/govee-backlight
+unit=$config/systemd/user/govee-room.service
+autostart=$config/autostart/govee-backlight-autostart.desktop
+backlight=govee-backlight.service
+watcher=openrgb-resume-watch.service
+
+yes_no() { if "$@"; then echo yes; else echo no; fi; }
+was() { grep -qx "$1=yes" "$state"; }
+
+# Keep restoring after a failed step, and keep the record so that `disable` can run again.
+undo() { "$@" || { printf 'Could not run: %s\n' "$*" >&2; failed=yes; }; }
+
+disable() {
+    failed=no
+    if [ ! -e "$state" ]; then
+        printf '%s\n' 'The room controller is not enabled. Nothing changed.'
+        return
+    fi
+    if [ -e "$unit" ]; then
+        undo systemctl --user disable --now govee-room.service
+        undo rm -f -- "$unit"
+    fi
+    undo systemctl --user daemon-reload
+    if was autostart && [ -e "$autostart" ]; then undo sed -i '/^Hidden=true$/d' "$autostart"; fi
+    if was watcher_enabled; then undo systemctl --user enable "$watcher"; fi
+    if was watcher_active; then undo systemctl --user start "$watcher"; fi
+    if was backlight_active; then undo systemctl --user start "$backlight"; fi
+    undo rm -rf -- "$lib/vendor" "$HOME/.local/bin/govee-room"
+    if [ "$failed" = yes ]; then
+        printf '%s\n' 'Not everything was restored. Fix the error, then run `room-service disable` again.' >&2
+        exit 1
+    fi
+    rm -f -- "$state"
+    printf '%s\n' 'Restored the previous services and startup settings.'
+}
+
+enable() {
+    if [ -e "$state" ]; then
+        printf '%s\n' 'Already enabled. Run `room-service disable` first to install again.' >&2
+        exit 1
+    fi
+    if [ ! -e "$lib/govee_backlight/controller.py" ]; then
+        printf '%s\n' 'Run scripts/install.sh first.' >&2
+        exit 1
+    fi
+    uv pip install --quiet --python /usr/bin/python3 --no-deps --target "$lib/vendor" openrgb-python==0.3.8
+
+    mkdir -p -- "${state%/*}"
+    {
+        echo "backlight_active=$(yes_no systemctl --user is-active --quiet "$backlight")"
+        echo "watcher_active=$(yes_no systemctl --user is-active --quiet "$watcher")"
+        echo "watcher_enabled=$(yes_no systemctl --user is-enabled --quiet "$watcher")"
+        echo "autostart=$( [ -e "$autostart" ] && ! grep -qx 'Hidden=true' "$autostart" && echo yes || echo no)"
+    } > "$state"
+    trap 'trap - EXIT; echo "Enabling failed. Restoring the previous services." >&2; disable; exit 1' EXIT
+
+    # Only one program may write to each light, now and at the next login.
+    if was autostart; then sed -i '/^\[Desktop Entry\]$/a Hidden=true' "$autostart"; fi
+    if was backlight_active; then systemctl --user stop "$backlight"; fi
+    if was watcher_enabled; then systemctl --user disable "$watcher"; fi
+    if was watcher_active; then systemctl --user stop "$watcher"; fi
+    install -Dm755 scripts/govee-room "$HOME/.local/bin/govee-room"
+    install -Dm644 packaging/systemd/govee-room.service "$unit"
+    systemctl --user daemon-reload
+    systemctl --user enable --now govee-room.service
+    ready=no
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        if "$HOME/.local/bin/govee-room" status 2>/dev/null; then ready=yes; break; fi
+        sleep 1
+    done
+    [ "$ready" = yes ]
+    trap - EXIT
+    printf '%s\n' 'The room controller runs now and at login. Undo with `scripts/room-service disable`.'
+}
+
+case ${1:-} in
+    enable) enable ;;
+    disable) disable ;;
+    *) printf '%s\n' 'Usage: room-service enable|disable' >&2; exit 2 ;;
+esac

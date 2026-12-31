@@ -1,0 +1,14 @@
+#!/bin/sh
+# Run or control the room controller. Uses this checkout, or the installed copy when run from ~/.local/bin.
+here=$(dirname -- "$(realpath -- "$0")")
+lib=$HOME/.local/lib/govee-backlight
+if [ -d "$here/../src/govee_backlight" ]; then
+    export PYTHONPATH="$here/../src${PYTHONPATH:+:$PYTHONPATH}"
+    if [ "${1:-}" = run ]; then
+        exec uv run --python /usr/bin/python3 --no-project --with openrgb-python==0.3.8 \
+            python -u -m govee_backlight.controller "$@"
+    fi
+else
+    export PYTHONPATH="$lib:$lib/vendor${PYTHONPATH:+:$PYTHONPATH}"
+fi
+exec /usr/bin/python3 -u -m govee_backlight.controller "$@"
