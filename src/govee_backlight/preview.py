@@ -1,4 +1,4 @@
-"""Temporary lighting comparison on the H6609 and ASRock desktop. No screen capture."""
+"""Temporary lighting comparison on the H6609 and ASRock desktop."""
 
 import argparse
 import fcntl
@@ -13,6 +13,7 @@ import time
 import tty
 from collections import deque
 from contextlib import ExitStack
+from pathlib import Path
 
 from .backlight import OFFLINE_MAX_REPLIES, STATE_DIR, Strip, private_ip
 
@@ -200,24 +201,37 @@ def pause_service(stack, unit):
         subprocess.run([*command, 'stop', unit], check=True)
 
 
-def run(stack):
+def acquire_preview_lock(stack):
     STATE_DIR.mkdir(exist_ok=True, parents=True, mode=0o700)
     lock = stack.enter_context((STATE_DIR / 'preview.lock').open('a'))
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def prepare_pc(stack):
     if subprocess.run(['pgrep', '-x', 'openrgb'], check=False, stdout=subprocess.DEVNULL).returncode != 1:
         raise RuntimeError('Close OpenRGB before starting this preview.')
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         probe.bind(('127.0.0.1', PORT))
     print('Connecting to OpenRGB and the strip…', flush=True)
-    pause_service(stack, 'govee-backlight.service')
     pause_service(stack, 'openrgb-resume-watch.service')
     stack.callback(subprocess.run, ['openrgb', '--noautoconnect', '--profile', 'TrueWhite'],
                    stdout=subprocess.DEVNULL, check=True, timeout=60)
-    write_pc = desktop(stack)
+
+
+def open_strip(stack):
     host = os.getenv('GOVEE_STRIP_IP')
     strip = Strip(private_ip(host) if host else None, os.getenv('GOVEE_STRIP_DEVICE'))
     stack.callback(strip.close)
+    return strip
+
+
+def run(stack):
+    acquire_preview_lock(stack)
+    pause_service(stack, 'govee-backlight.service')
+    prepare_pc(stack)
+    write_pc = desktop(stack)
+    strip = open_strip(stack)
     for key, (name, _, _) in SCENES.items():
         print(f'  {key}  {name}')
     print(f'  +/-  PC delay for next alarm: {DEFAULT_DELAY_MS} ms (+ if PC blinks first, - if wall blinks first)')
@@ -250,7 +264,23 @@ def run(stack):
 
 
 def main():
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--timing', choices=('direct', 'capture', 'sample'),
+                        help='record a timing pass, or run a display-only sample without touching lights')
+    parser.add_argument('--config', type=Path, help='processing profile for the capture timing pass')
+    args = parser.parse_args()
+    if args.config is not None and args.timing != 'capture':
+        parser.error('--config requires --timing capture')
+    if args.timing:
+        from .timing import run_timing
+
+        try:
+            run_timing(args.timing, args.config)
+        except KeyboardInterrupt:
+            sys.exit(130)
+        except (ImportError, RuntimeError, OSError, subprocess.SubprocessError) as error:
+            sys.exit(f'Lighting timing test: {error}')
+        return
     if not sys.stdin.isatty():
         sys.exit('Run the preview in a terminal.')
     for sig in (signal.SIGHUP, signal.SIGTERM):
