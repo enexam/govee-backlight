@@ -102,9 +102,23 @@ def stop_server(server):
         server.wait()
 
 
-def desktop(stack):
+def wait_for_devices(client, server, deadline):
+    # The SDK accepts connections before the I2C and USB scans finish.
+    while True:
+        targets = [d for d in client.devices if d.name in DEVICES]
+        if sorted(d.name for d in targets) == sorted(DEVICES):
+            return targets
+        if server.poll() is not None:
+            raise RuntimeError('OpenRGB exited during device detection.')
+        if time.monotonic() >= deadline:
+            found = ', '.join(d.name for d in client.devices) or 'no devices'
+            raise RuntimeError(f'OpenRGB did not detect both ASRock controllers within 30 seconds. Found: {found}.')
+        time.sleep(.25)
+        client.update()
+
+
+def discover_desktop(stack):
     from openrgb import OpenRGBClient
-    from openrgb.utils import RGBColor
 
     # Keep a time limit even if the terminal or preview process disappears.
     server = subprocess.Popen(
@@ -127,12 +141,17 @@ def desktop(stack):
         break
     else:
         raise RuntimeError('OpenRGB did not start within 30 seconds.')
-    targets = [d for d in client.devices if d.name in DEVICES]
-    if sorted(d.name for d in targets) != sorted(DEVICES):
-        raise RuntimeError('Expected the ASRock GPU and motherboard. Found: ' + ', '.join(d.name for d in client.devices))
+    targets = wait_for_devices(client, server, deadline)
     for device in targets:
         if not device.leds or not any(m.name == 'Direct' and m.color_mode.name == 'PER_LED' for m in device.modes):
             raise RuntimeError(f'{device.name} needs LEDs and Direct mode.')
+    return targets
+
+
+def desktop(stack):
+    from openrgb.utils import RGBColor
+
+    targets = discover_desktop(stack)
     for device in targets:
         device.set_mode('Direct')
 

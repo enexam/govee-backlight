@@ -76,3 +76,29 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(run.call_args_list, [
             call(['systemctl', '--user', action, 'active.service'], check=True) for action in ('stop', 'start')
         ])
+
+
+class DiscoveryTests(unittest.TestCase):
+    @patch('govee_backlight.preview.time.sleep')
+    def test_sdk_accepts_connections_before_controllers_appear(self, sleep):
+        server = Mock()
+        server.poll.return_value = None
+        client = Mock(devices=[])
+        gpu, board = Mock(), Mock()
+        gpu.name, board.name = preview.DEVICES
+        client.update.side_effect = lambda: client.devices.append((gpu, board)[len(client.devices)])
+        self.assertEqual(preview.wait_for_devices(client, server, float('inf')), [gpu, board])
+        self.assertEqual(sleep.call_count, 2)
+        gpu.set_mode.assert_not_called()
+
+    def test_detection_timeout_reports_empty_list(self):
+        server = Mock()
+        server.poll.return_value = None
+        with self.assertRaisesRegex(RuntimeError, 'Found: no devices'):
+            preview.wait_for_devices(Mock(devices=[]), server, 0)
+
+    def test_server_exit_during_scan(self):
+        server = Mock()
+        server.poll.return_value = 1
+        with self.assertRaisesRegex(RuntimeError, 'exited'):
+            preview.wait_for_devices(Mock(devices=[]), server, float('inf'))
