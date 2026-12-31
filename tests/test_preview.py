@@ -49,8 +49,8 @@ class PreviewTests(unittest.TestCase):
         self.session.select('4', 0)
         self.session.select('5', 1)
         self.tick(2, 'on')
-        self.pc.assert_called_with((86, 1, 0))
-        self.tick(7)
+        self.pc.assert_called_with((86, 0, 0))
+        self.tick(4)
         self.assertEqual(self.session.key, '4')
         self.session.select('5', 8)
         self.tick(9)
@@ -59,12 +59,32 @@ class PreviewTests(unittest.TestCase):
         self.pc.assert_called_with(preview.BLACK)
         self.strip.send.assert_called_with([preview.BLACK] * 33)
 
-    def test_pc_write_budget(self):
+    def test_three_synchronized_blinks_without_intermediate_frames(self):
         self.session.select('5', 0)
-        for index in range(24):
+        for index in range(72):
             self.tick(index / 24, 'on')
-        self.assertEqual(self.strip.send.call_count, 24)
-        self.assertLessEqual(self.pc.call_count, 8)
+            expected = (172, 0, 0) if index % 24 < 12 else preview.BLACK
+            self.strip.send.assert_called_with([expected] * 33)
+        self.assertEqual(self.strip.send.call_count, 72)
+        self.assertEqual(self.pc.call_args_list, [call((86, 0, 0)), call(preview.BLACK)] * 3)
+        self.tick(3)
+        self.assertEqual(self.session.key, '1')
+
+    def test_neon_is_steady_and_cuts_are_immediate(self):
+        self.tick(0, 'on')
+        self.session.select('4', .01)
+        self.tick(.01)
+        self.pc.assert_called_with((12, 1, 16))
+        for now in (1, 4, 8, 12, 16):
+            self.tick(now)
+            self.strip.send.assert_called_with([(78, 6, 104)] * 33)
+        self.assertEqual(self.pc.call_count, 2)
+
+    def test_direct_mode_compensation_is_board_only(self):
+        for rgb in [(86, 0, 0), (0, 86, 0), (12, 1, 16), preview.BLACK]:
+            r, g, b = rgb
+            self.assertEqual(preview.direct_color('ASRock X870 Pro RS', rgb), (g, r, b))
+            self.assertEqual(preview.direct_color('ASRock Radeon RX 9070 XT Steel Legend', rgb), rgb)
 
     @patch('govee_backlight.preview.subprocess.run')
     @patch('govee_backlight.preview.subprocess.check_output', side_effect=['active', 'inactive'])

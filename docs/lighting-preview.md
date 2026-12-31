@@ -5,10 +5,12 @@
 | Key | Comparison |
 | --- | --- |
 | 1 / 2 | Same warm wall, white PC versus matching warm PC |
-| 3 / 4 | Cool test chamber versus slowly changing neon, with the PC nearly dark |
-| 5 | Three slow red emergency pulses, then the previous scene |
+| 3 / 4 | Cool test chamber versus steady violet neon, with the PC nearly dark |
+| 5 | Three red blinks (0.5 s on, 0.5 s off), then the previous scene |
 | 0 | Both outputs black |
 | Q | End the preview and restore normal control |
+
+Scenes cut directly. Use blinks instead of fades for alarms. The preview swaps red and green on the X870 motherboard output only. This compensates for the fans and PCB showing green when the GPU shows red in Direct mode.
 
 Two consecutive off replies from the strip darken the PC. A missed reply does not count. Power on resumes the selection. The preview ends after ten minutes. It restores the TrueWhite profile and restarts only the services it paused. It does not install a service or change login settings.
 

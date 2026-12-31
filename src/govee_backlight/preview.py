@@ -2,7 +2,6 @@
 
 import argparse
 import fcntl
-import math
 import os
 import select
 import signal
@@ -23,30 +22,29 @@ SCENES = {
     '1': ('Work · white PC', WARM, (255, 255, 255)),
     '2': ('Work · warm PC', WARM, (255, 171, 104)),
     '3': ('Portal 2 · test chamber', (91, 112, 124), (6, 8, 10)),
-    '4': ('Cyberpunk · rainy neon', (19, 8, 68), (7, 0, 4)),
-    '5': ('Among Us · emergency (three slow red pulses)', (172, 5, 0), (86, 1, 0)),
+    '4': ('Cyberpunk · steady violet neon', (78, 6, 104), (12, 1, 16)),
+    '5': ('Among Us · emergency (three red blinks)', (172, 0, 0), (86, 0, 0)),
     '0': ('Blackout', BLACK, BLACK),
 }
-DEVICES = ('ASRock Radeon RX 9070 XT Steel Legend', 'ASRock X870 Pro RS')
+BOARD = 'ASRock X870 Pro RS'
+DEVICES = ('ASRock Radeon RX 9070 XT Steel Legend', BOARD)
+ALARM_BLINKS = 3
+BLINK_SECONDS = 1.0
 PORT = 16742
 FPS = 24
 
 
-def mix(a, b, weight):
-    return tuple(round(x + weight * (y - x)) for x, y in zip(a, b))
-
-
 def scene(key, elapsed):
-    _, wall, pc = SCENES[key]
-    if key == '4':
-        # A long crossfade, not a delayed reaction to every passing sign.
-        t = (1 - math.cos(elapsed * math.tau / 16)) / 2
-        wall = mix(wall, (84, 5, 42), t)
-        pc = mix(pc, (0, 3, 8), t)
-    if key == '5':
-        t = math.sin(math.pi * min(elapsed, 6) / 2) ** 2
-        wall, pc = mix(BLACK, wall, t), mix(BLACK, pc, t)
-    return wall, pc
+    if key == '5' and elapsed % BLINK_SECONDS >= BLINK_SECONDS / 2:
+        return BLACK, BLACK
+    return SCENES[key][1:]
+
+
+def direct_color(name, rgb):
+    # On this X870 setup a Direct-mode red write lit the fans and PCB green.
+    # Compensate only at the motherboard output, not in the shared scene.
+    r, g, b = rgb
+    return (g, r, b) if name == BOARD else rgb
 
 
 class Preview:
@@ -57,7 +55,6 @@ class Preview:
         self.power = None
         self.off = 0
         self.last_pc = None
-        self.last_write = -1
 
     def select(self, key, now):
         if self.key != '5':
@@ -79,17 +76,17 @@ class Preview:
             self.off = 0  # Silence is not a switch press.
         if self.power is None:
             return
-        if self.key == '5' and now - self.since >= 6:
+        if self.key == '5' and now - self.since >= ALARM_BLINKS * BLINK_SECONDS:
             self.select(self.previous, now)
         wall, pc = scene(self.key, now - self.since)
         if self.power:
             strip.send([wall] * 33)
         else:
             pc = BLACK
-        # Keep streaming to the strip, but cap changing SDK writes at 8 Hz.
-        if pc != self.last_pc and (pc == BLACK or now - self.last_write >= 1 / 8):
+        # Send each cut immediately. Only the strip needs a continuous stream.
+        if pc != self.last_pc:
             write_pc(pc)
-            self.last_write, self.last_pc = now, pc
+            self.last_pc = pc
 
 
 def stop_server(server):
@@ -157,7 +154,7 @@ def desktop(stack):
 
     def write_pc(rgb):
         for device in targets:
-            device.set_color(RGBColor(*rgb), fast=True)
+            device.set_color(RGBColor(*direct_color(device.name, rgb)), fast=True)
 
     return write_pc
 
