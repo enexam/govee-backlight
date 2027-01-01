@@ -6,7 +6,7 @@
 
 | Command | Wall | PC |
 | --- | --- | --- |
-| `auto` | Clear the manual choice (currently the same light as `work`) | |
+| `auto` | Clear the manual choice and return to the default light, `warm` | |
 | `work` / `warm` | Steady warm light | White / matching warm |
 | `screen` | Match the approved monitor | White |
 | `portal` / `neon` | Preview scenes 3 and 4 | Nearly dark |
@@ -22,7 +22,7 @@ A manual choice stays until the next command or restart. The commands use the se
 - **Strip unavailable:** if the strip never answers, the PC takes the selected light after 15 seconds. The controller searches for the strip until it answers.
 - **PC unavailable:** the strip continues at its normal rate. The controller reconnects to OpenRGB after 5, 15, then every 60 seconds. If one PC device is missing after 30 seconds, the other one still works.
 - **Timing:** PC writes run on their own thread. Alarms delay the GPU by 302 ms and the motherboard by 273 ms. All other changes are immediate.
-- **Screen matching:** capture uses only the saved monitor grant and starts only when the strip is on. While the screen is locked, the wall shows the work light. If you stop sharing in KDE, capture stays closed until you select `screen` or `auto`. A grant that KDE does not restore, or three failed starts, have the same effect.
+- **Screen matching:** capture uses only the saved monitor grant and starts only when the strip is on. While the screen is locked, the wall shows the default light. If you stop sharing in KDE, capture stays closed until you select `screen` or `auto`. A grant that KDE does not restore, or three failed starts, have the same effect.
 - **Sleep:** after resume, the controller reconnects to the strip and starts a new OpenRGB server, because the GPU loses its colors during sleep.
 - **Exit:** the controller releases the strip, stops OpenRGB, applies the TrueWhite profile and restarts any service it paused.
 - **One writer:** the controller and the [preview](lighting-preview.md) share a lock. The controller refuses to start while the preview runs. The preview pauses the installed controller and restarts it. If another OpenRGB is open, the controller leaves the PC lights alone until it closes.
@@ -34,7 +34,7 @@ scripts/govee-room run       # keeps running in this terminal; Ctrl-C restores n
 scripts/govee-room blackout  # from a second terminal
 ```
 
-This needs `uv`. It pauses `govee-backlight.service` and `openrgb-resume-watch.service` if they are active, and restarts them on exit.
+This needs `uv`. It runs as the temporary user service `govee-room-trial.service`, because KDE ties the monitor grant to the calling app and would not accept it from a terminal. It pauses `govee-backlight.service` and `openrgb-resume-watch.service` if they are active, and restarts them on exit.
 
 ## Start it at login
 

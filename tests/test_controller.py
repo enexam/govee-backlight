@@ -13,6 +13,7 @@ from govee_backlight.pc import DelayedOutputs, OpenRgbSession, PcLights
 from govee_backlight.processing import Profile
 
 WHITE = (255, 255, 255)
+WARM_PC = (255, 171, 104)
 RED = [(200, 0, 0)] * 33
 
 
@@ -97,21 +98,21 @@ class ControllerTests(Quiet):
     def pc_colors(self):
         return [self.pc.outputs.current.get(name) for name in DEVICES]
 
-    def test_default_is_steady_work_light_at_the_stream_rate(self):
+    def test_default_is_steady_warm_light_at_the_stream_rate(self):
         self.tick(0, "on")
         for frame in range(1, 25):
             self.tick(frame / 24 + 0.001)
         self.assertEqual(set(self.strip.sent), {WARM})
         self.assertGreaterEqual(len(self.strip.sent), 24)
         self.assertEqual(self.strip.enables, 1)
-        self.assertEqual(self.pc_colors(), [WHITE, WHITE])
+        self.assertEqual(self.pc_colors(), [WARM_PC, WARM_PC])
 
     def test_switch_off_needs_two_replies_and_survives_reconnect(self):
         self.tick(0, "on")
         self.tick(2, "off")
         self.tick(4, "missed")
         self.tick(6, "off")
-        self.assertEqual(self.pc_colors(), [WHITE, WHITE])
+        self.assertEqual(self.pc_colors(), [WARM_PC, WARM_PC])
         self.tick(8, "off")
         self.assertEqual(self.pc_colors(), [BLACK, BLACK])
         count = len(self.strip.sent)
@@ -133,7 +134,7 @@ class ControllerTests(Quiet):
         self.tick(1, *["missed"] * 40)
         self.tick(2)
         self.assertEqual(self.strip.sent[-1], WARM)
-        self.assertEqual(self.pc_colors(), [WHITE, WHITE])
+        self.assertEqual(self.pc_colors(), [WARM_PC, WARM_PC])
         self.assertEqual(len(self.strips), 1)
 
     def test_silence_and_send_errors_rediscover_without_changing_the_pc(self):
@@ -150,14 +151,14 @@ class ControllerTests(Quiet):
         self.tick(306)
         self.tick(307, "on")
         self.assertEqual((self.strip.enables, self.strip.sent), (1, [WARM]))
-        self.assertEqual(self.pc_colors(), [WHITE, WHITE])
+        self.assertEqual(self.pc_colors(), [WARM_PC, WARM_PC])
 
     def test_pc_works_without_the_strip_after_the_grace_period(self):
         self.tick(0)
         self.tick(14)
         self.assertEqual(self.pc_colors(), [None, None])
         self.tick(15)
-        self.assertEqual(self.pc_colors(), [WHITE, WHITE])
+        self.assertEqual(self.pc_colors(), [WARM_PC, WARM_PC])
         self.assertEqual(self.strip.sent, [])
 
     def test_strip_socket_failure_does_not_stop_the_pc(self):
@@ -165,7 +166,7 @@ class ControllerTests(Quiet):
         for now in (0, 10, 15, 20):
             self.tick(now)
         self.assertEqual(self.control.wall.open_strip.call_count, 2)
-        self.assertEqual(self.pc_colors(), [WHITE, WHITE])
+        self.assertEqual(self.pc_colors(), [WARM_PC, WARM_PC])
 
     def test_blackout_and_auto(self):
         self.tick(0, "on")
@@ -176,7 +177,7 @@ class ControllerTests(Quiet):
         self.assertEqual(self.strip.sent[-1], BLACK)
         self.control.select("auto")
         self.assertEqual(self.strip.sent[-1], WARM)
-        self.assertEqual(self.pc_colors(), [WHITE, WHITE])
+        self.assertEqual(self.pc_colors(), [WARM_PC, WARM_PC])
         with self.assertRaises(ValueError):
             self.control.select("disco")
 

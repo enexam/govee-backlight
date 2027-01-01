@@ -45,12 +45,14 @@ INTERFACE = f'''<node><interface name="{BUS_NAME}">
 <method name="Status"><arg name="text" type="s" direction="out"/></method>
 </interface></node>'''
 WORK = 'work'
+WARM = 'warm'
+DEFAULT = WARM  # The light at login and after `auto`.
 SCREEN = 'screen'
 ALARM = 'alarm'
 AUTO = 'auto'
-SCENE_KEYS = {WORK: '1', 'warm': '2', 'portal': '3', 'neon': '4', 'blackout': '0'}
+SCENE_KEYS = {WORK: '1', WARM: '2', 'portal': '3', 'neon': '4', 'blackout': '0'}
 MODES = {
-    AUTO: 'clear the manual choice and return to the normal light (work)',
+    AUTO: 'clear the manual choice and return to the normal light (' + DEFAULT + ')',
     SCREEN: 'match the wall to the approved monitor; white PC',
     **{name: SCENES[key][0] for name, key in SCENE_KEYS.items()},
     ALARM: 'three red blinks, then the previous light',
@@ -153,7 +155,7 @@ class Room:
 
     @property
     def mode(self):
-        return self.override or WORK
+        return self.override or DEFAULT
 
     def select(self, mode, now):
         if mode not in MODES:
@@ -238,7 +240,7 @@ class Controller:
             return self.screen_colors
         if self.screen_state == 'starting':
             return self.wall.last_colors  # Hold the wall until the first frame.
-        return [SCENES[SCENE_KEYS[WORK]][1]] * 33
+        return [SCENES[SCENE_KEYS[DEFAULT]][1]] * 33
 
     def update(self):
         now = self.clock()
