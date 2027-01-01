@@ -52,6 +52,11 @@ enable() {
         printf '%s\n' 'Run scripts/install.sh first.' >&2
         exit 1
     fi
+    # A trial holds the lights, and it has paused the services that are recorded below.
+    if systemctl --user is-active --quiet govee-room-trial.service; then
+        printf '%s\n' 'Stop the running `govee-room run` first.' >&2
+        exit 1
+    fi
     uv pip install --quiet --python /usr/bin/python3 --no-deps --target "$lib/vendor" openrgb-python==0.3.8
 
     mkdir -p -- "${state%/*}"
