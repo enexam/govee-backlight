@@ -7,11 +7,12 @@
 | 1 / 2 | Same warm wall, white PC versus matching warm PC |
 | 3 / 4 | Cool test chamber versus steady violet neon, with the PC nearly dark |
 | 5 | Three red blinks (0.5 s on, 0.5 s off), then the previous scene |
+| D / B | Dim or brighten the wall for keys 1 and 2 in 10% steps (10–160%). The terminal shows the level and RGB value |
 | + / - | Shift both PC delays for the next alarm by 25 ms (0–750 ms) |
 | 0 | Both outputs black |
 | Q | End the preview and restore normal control |
 
-The strip lags the PC, so blinks delay the GPU by 302 ms and the motherboard lights by 273 ms. These are medians from 12 blink edges filmed at 240 fps. The strip delay varies, so single blinks can still miss by tens of milliseconds. `+` and `-` reset on exit. Manual cuts and the physical switch bypass the delay.
+The strip lags the PC, so blinks delay the GPU by 302 ms and the motherboard lights by 273 ms. These are medians from 12 blink edges filmed at 240 fps. The strip delay varies, so single blinks can still miss by tens of milliseconds. `+`, `-`, `D` and `B` reset on exit. Manual cuts and the physical switch bypass the delay.
 
 Scenes cut directly. Use blinks instead of fades for alarms. The preview swaps red and green on the X870 motherboard output only. The owner confirmed matching colours after this correction.
 
@@ -19,7 +20,7 @@ Two consecutive off replies from the strip darken the PC. A missed reply does no
 
 ## Target behaviour beyond the preview
 
-The [room controller](room-controller.md) owns both outputs. Work uses a warm, steady wall and a visible white PC by default. Compare matching warmth before changing the PC default. All games need automatic scene-aware ambience, including games without a custom profile. Keep the PC mostly dark. Allow total darkness. Use the PC to reinforce the room lighting rather than display telemetry. Preserve the strip switch as the master switch.
+The [room controller](room-controller.md) owns both outputs. Work uses a warm, steady wall at 100% and a matching warm PC by default. All games need automatic scene-aware ambience, including games without a custom profile. Keep the PC mostly dark. Allow total darkness. Use the PC to reinforce the room lighting rather than display telemetry. Preserve the strip switch as the master switch.
 
 Prioritize Among Us, Portal 2 and Cyberpunk 2077. Minecraft and Reentry can use environmental integrations. Defer KSP. Music from system audio has low priority.
 

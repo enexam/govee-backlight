@@ -141,6 +141,26 @@ class PreviewTests(unittest.TestCase):
         self.pc.assert_called_once_with((86, 0, 0))
         self.strip.send.assert_called_once()
 
+    def test_wall_brightness_applies_to_both_work_scenes_only(self):
+        self.tick(0, 'on')
+        for _ in range(3):
+            self.session.adjust_wall('d')
+        for now, key in ((1, '1'), (2, '2')):
+            self.session.select(key, now)
+            self.tick(now)
+            self.strip.send.assert_called_with([(108, 72, 44)] * 33)
+            self.pc.assert_called_with(preview.SCENES[key][2])
+        self.session.select('4', 3)
+        self.tick(3)
+        self.strip.send.assert_called_with([(78, 6, 104)] * 33)
+
+    def test_wall_brightness_stays_in_range(self):
+        for key, percent in (('d', 10), ('b', 160)):
+            for _ in range(30):
+                self.session.adjust_wall(key)
+            self.assertEqual(self.session.wall_percent, percent)
+            self.assertTrue(all(0 < channel <= 255 for channel in preview.scale(WARM, percent)))
+
     def test_neon_is_steady_and_cuts_are_immediate(self):
         self.tick(0, 'on')
         self.session.select('4', .01)
