@@ -1,6 +1,5 @@
 """One steady room color from a game picture. No desktop or network I/O."""
 
-import statistics
 from collections import deque
 
 from .lighting import BLACK
@@ -10,17 +9,19 @@ FPS = 5  # Scenes last for seconds, so a game does not pay for 24 captures per s
 # The outer border holds most HUD elements and the bars of wide films.
 ROWS = range(HEIGHT // 8, HEIGHT - HEIGHT // 8, 2)
 COLUMNS = range(WIDTH // 12, WIDTH - WIDTH // 12, 3)
-HIGHLIGHTS = .2  # Ignore this brightest share: HUD, lamps and flashes.
+# Ignore pale pixels among this brightest share: HUD text, lamps and flashes. Keep neon.
+HIGHLIGHTS, PALE = .2, .3
 MOVING_DELTA, MOVING_SHARE = 6, .02
 DARK_PIXEL = 12
-SCENE_SECONDS = 4.0
-PAN_SECONDS = 15.0
+SCENE_SECONDS = 2.0
+PAN_SECONDS = 8.0
 BLACK_SCREEN_SECONDS = 6.0
-CHANGE = .45  # Share of the brighter color.
-AGREEMENT = .8
-# A mean is darker and paler than the picture looks. White stays below the work light.
-PEAK, GAMMA, SATURATION, GREY_WEIGHT = 150, .7, 1.8, 10
-DARK_BELOW, LIT_ABOVE = 16, 24  # Peak wall channel. The gap stops switching around the limit.
+CHANGE = .35  # Share of the brighter color.
+AGREEMENT = .7
+HUES = 12
+GREY_WEIGHT = 90  # Share of the plain picture in the hue. A higher value gives paler colors.
+PEAK, GAMMA, SATURATION = 220, .7, 1.5
+DARK_BELOW, LIT_ABOVE = 24, 34  # Peak channel. The gap stops switching around the limit.
 LONGEST_STEP = 1.0  # Count a gap between two pictures as at most this many seconds.
 
 
@@ -33,8 +34,50 @@ def differs(new, old):
     return channel_delta(new, old) >= max(12, CHANGE * max(*new, *old))
 
 
+def summarize(points):
+    """Reduce a picture to sums that add up over time: count, energy, plain color and one color per hue."""
+    points = sorted(points, key=lambda rgb: 54 * rgb[0] + 183 * rgb[1] + 19 * rgb[2])
+    limit = len(points) * (1 - HIGHLIGHTS)
+    sums = [0.0] * (5 + 4 * HUES)
+    for index, (r, g, b) in enumerate(points):
+        high, low = max(r, g, b), min(r, g, b)
+        chroma = high - low
+        if index >= limit and chroma < PALE * high:
+            continue
+        sums[0] += 1
+        sums[1] += high * high
+        for channel, value in enumerate((r, g, b)):
+            sums[2 + channel] += value
+        if chroma:
+            hue = (g - b) / chroma % 6 if high == r else 2 + (b - r) / chroma if high == g else 4 + (r - g) / chroma
+            weight = chroma ** 1.5  # A small neon sign outweighs a large brown wall.
+            start = 5 + 4 * (round(hue * HUES / 6) % HUES)
+            for offset, value in enumerate((weight, weight * r, weight * g, weight * b)):
+                sums[start + offset] += value
+    return sums
+
+
+def scene_color(sums):
+    """Return the strongest color of a scene, as bright as the scene."""
+    count, energy = sums[:2]
+    if not count:
+        return BLACK
+    hues = [sums[5 + 4 * hue:9 + 4 * hue] for hue in range(HUES)]
+    # Neighboring hues belong together, and index -1 wraps around the color circle.
+    groups = [[sum(values) for values in zip(hues[i - 1], hues[i], hues[(i + 1) % HUES], strict=True)]
+              for i in range(HUES)]
+    strongest = max(groups, key=lambda group: group[0])
+    mixed = [strong + GREY_WEIGHT * plain for strong, plain in zip(strongest[1:], sums[2:5], strict=True)]
+    grey = (54 * mixed[0] + 183 * mixed[1] + 19 * mixed[2]) / 256
+    vivid = [max(0.0, grey + SATURATION * (channel - grey)) for channel in mixed]
+    peak = PEAK * ((energy / count) ** .5 / 255) ** GAMMA
+    if peak < DARK_BELOW:
+        return BLACK
+    return tuple(round(channel * peak / max(vivid)) for channel in vivid)
+
+
 class Ambience:
-    """Cut to a new color only after the scene itself has changed.
+    """Choose a new color only after the scene itself has changed.
 
     Only pictures that move count as time in a scene. A player may stop and look around, and the
     picture rate does not matter. A still picture is a menu, a map or a loading screen, so it never replaces the
@@ -59,7 +102,7 @@ class Ambience:
 
     def restart(self):
         self.history = deque()
-        self.moved = 0.0  # Seconds of moving picture since the last cut.
+        self.moved = 0.0  # Seconds of moving picture since the last change.
 
     def apply(self, pixels, stride, offset, now):
         if not self.paused:
@@ -87,37 +130,21 @@ class Ambience:
             channel_delta(a, b) > MOVING_DELTA for a, b in zip(points, previous, strict=True))
         if moving or self.color is None:
             self.moved += step
-            self.history.append((self.moved, self.scene_color(points)))
+            self.history.append((self.moved, summarize(points)))
         while self.history and self.moved - self.history[0][0] > PAN_SECONDS:
             self.history.popleft()
         new = self.settled()
         if new is not None and (self.color is None or differs(new, self.color)):
             self.color = new
-            self.restart()  # The next cut needs its own evidence.
-
-    def scene_color(self, points):
-        points = sorted(points, key=lambda rgb: 54 * rgb[0] + 183 * rgb[1] + 19 * rgb[2])
-        points = points[:round(len(points) * (1 - HIGHLIGHTS))]
-        # The plain mean sets the level. Colored surfaces count more than grey ones for the hue.
-        level = max(sum(channel) for channel in zip(*points, strict=True)) / len(points)
-        weights = [GREY_WEIGHT + max(rgb) - min(rgb) for rgb in points]
-        mean = [sum(w * c for w, c in zip(weights, channel, strict=True)) / sum(weights)
-                for channel in zip(*points, strict=True)]
-        grey = (54 * mean[0] + 183 * mean[1] + 19 * mean[2]) / 256
-        vivid = [max(0.0, grey + SATURATION * (channel - grey)) for channel in mean]
-        scale = PEAK * (level / 255) ** GAMMA / max(*vivid, 1)
-        color = tuple(round(channel * scale) for channel in vivid)
-        return color if max(color) >= DARK_BELOW else BLACK
+            self.restart()  # The next change needs its own evidence.
 
     def settled(self):
-        """Return the color of a steady scene, or the middle of a long camera move."""
+        """Return the color of a steady scene, or the strongest color of a long camera move."""
         for seconds, agreement in ((SCENE_SECONDS, AGREEMENT), (PAN_SECONDS, 0)):
             if self.moved < seconds:
                 continue
-            colors = [color for at, color in self.history if self.moved - at <= seconds]
-            middle = tuple(round(statistics.median(channel)) for channel in zip(*colors, strict=True))
-            if max(middle) < DARK_BELOW:
-                middle = BLACK
-            if sum(not differs(color, middle) for color in colors) >= agreement * len(colors):
-                return middle
+            pictures = [picture for at, picture in self.history if self.moved - at <= seconds]
+            color = scene_color([sum(values) for values in zip(*pictures, strict=True)])
+            if sum(not differs(scene_color(picture), color) for picture in pictures) >= agreement * len(pictures):
+                return color
         return None

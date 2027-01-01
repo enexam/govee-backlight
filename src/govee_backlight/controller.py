@@ -64,6 +64,7 @@ MODES = {
 }
 # Leave the PC on its login profile this long while the strip has not answered yet.
 STRIP_GRACE = 15.0
+FADE_SECONDS = 1.5
 STRIP_RETRY = 2.0
 CAPTURE_RETRY = 15.0
 CAPTURE_ATTEMPTS = 3
@@ -150,6 +151,32 @@ class Wall:
         self.last_colors, self.last_sent = colors, now
 
 
+class Fade:
+    """Blend from the colors that are visible now to new ones, at every strip frame."""
+
+    def __init__(self):
+        self.goal = None
+
+    def jump(self):
+        """Show the next colors at once."""
+        self.goal = None
+
+    def step(self, goal, now):
+        """Return the colors to show, and whether they still move."""
+        if self.goal is None:
+            self.start = self.shown = self.goal = goal
+            self.at = now - FADE_SECONDS
+            return goal, False
+        if goal != self.goal:
+            self.start, self.goal, self.at = self.shown, goal, now
+        moving = self.shown != goal
+        done = 1.0 if now - self.at >= FADE_SECONDS else (now - self.at) / FADE_SECONDS
+        done *= done * (3 - 2 * done)  # Start and end gently.
+        self.shown = tuple(tuple(round(a + done * (b - a)) for a, b in zip(old, new, strict=True))
+                           for old, new in zip(self.start, goal, strict=True))
+        return self.shown, moving
+
+
 class Room:
     """Choose one scene for both outputs. Manual choices win until `auto`."""
 
@@ -158,6 +185,7 @@ class Room:
         self.override = None
         self.alarm_since = None
         self.scene = None  # The ambience of the game in front, if there is one.
+        self.fade = Fade()
 
     @property
     def mode(self):
@@ -179,14 +207,17 @@ class Room:
             wall, pc = scene('5', now - self.alarm_since)
         else:
             wall, pc = scene(SCENE_KEYS.get(self.mode, SCENE_KEYS[WORK]), 0)
+        fading = False
+        if self.alarm_since is not None or self.override is not None:
+            self.fade.jump()  # Blinks and commands act at once.
+        else:
+            (wall, pc), fading = self.fade.step((self.scene, self.scene) if self.mode == GAME else (wall, pc), now)
         wall = [wall] * 33
         if self.alarm_since is None and self.mode == SCREEN:
             wall = screen
-        elif self.alarm_since is None and self.mode == GAME:
-            wall, pc = [self.scene] * 33, self.scene
         if not power:
             pc = BLACK
-        delayed = alarm and power
+        delayed = (alarm or fading) and power
         return wall, {name: (pc, self.delays[name] if delayed else 0) for name in DEVICES}
 
 

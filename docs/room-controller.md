@@ -39,10 +39,10 @@ A small KWin script reports the process ID of the active window and whether the 
 
 One color lights the wall and the PC. Its brightness follows the scene, down to black.
 
-- **Scene changes:** the lights cut to a new color after about 4 seconds of movement in a steady new scene, or about 15 seconds of movement through changing scenes. Time without movement does not count. There are no fades.
-- **HUD and highlights:** the outer border and the brightest 20% of the picture do not count.
+- **Scene changes:** the controller checks 5 pictures per second. It changes the color after about 2 seconds of movement in a steady new scene, or about 8 seconds of movement through changing scenes. Time without movement does not count. The lights fade to the new color in 1.5 seconds, also when a game starts or ends. Commands, blinks and the strip switch act at once.
+- **Color:** the strongest hue in the picture sets the color, so a small neon sign counts more than a large brown wall. The outer border and white or pale highlights do not count, because they are mostly HUD elements and lamps.
 - **Menus and maps:** a still picture does not replace the remembered scene. An animated menu can replace it.
-- **Darkness:** a dark scene turns both outputs black, even if it contains a lamp. A fully black screen does so after 6 seconds, so short loading screens keep the scene.
+- **Darkness:** a dark scene turns both outputs black, even if it contains a white lamp. A fully black screen does so after 6 seconds, so short loading screens keep the scene.
 - **Start:** the work light stays until the first scene is known.
 - **Focus:** two seconds after you leave the game window, the work light returns. The scene comes back as soon as you return to the game.
 - **Exit:** the work light returns about two seconds after the game leaves.
