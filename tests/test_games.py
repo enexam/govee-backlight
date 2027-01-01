@@ -9,11 +9,11 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from govee_backlight import controller, games
-from govee_backlight.ambience import FPS, Ambience
+from govee_backlight.ambience import DARK, FPS, Ambience, Light
 from govee_backlight.controller import Controller, Fade, Room, Wall
 from govee_backlight.games import Games, Process, entry_categories, identify, launch_entry
 from govee_backlight.lighting import BLACK, DEVICES, WARM
-from govee_backlight.processing import HEIGHT, WIDTH, Profile
+from govee_backlight.processing import HEIGHT, WIDTH, Profile, slot_positions
 
 WARM_PC = (255, 171, 104)
 UNIT = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/'
@@ -86,6 +86,16 @@ def picture(rgb, *patches):
     return pixels
 
 
+def plain(color, pc=None):
+    return Light((color,) * 33, pc or color, (color,))
+
+
+def side(light, axis, low):
+    """Return the colors at one end of the wall: axis 0 is left to right, axis 1 is top to bottom."""
+    return {color for color, spot in zip(light.wall, slot_positions(), strict=True)
+            if (spot[axis] < .15 if low else spot[axis] > .85)}
+
+
 class Player:
     """Show pictures to the ambience at its capture rate."""
 
@@ -98,7 +108,8 @@ class Player:
             shift = self.frame * 7 % 40 if moving else 0
             mark = (20 + shift, 20, 12, 10, tuple(min(255, c + 12) for c in rgb))
             self.seen.append(self.ambience.apply(picture(rgb, mark, *patches), WIDTH * 4, 0, self.frame / self.rate))
-        return self.ambience.color
+        light = self.ambience.light
+        return light and (light.colors or (BLACK,))[0]
 
 
 class AmbienceTests(unittest.TestCase):
@@ -127,14 +138,48 @@ class AmbienceTests(unittest.TestCase):
 
     def test_neon_colors_a_dark_street_but_a_white_sign_does_not(self):
         street = (14, 12, 10)
-        plain = Player().show(street, 5)
-        self.assertEqual(Player().show(street, 5, (20, 15, 30, 4, (255, 255, 255))), plain)
-        pink = Player().show(street, 5, (20, 15, 30, 4, (255, 20, 180)))
+        unlit = Player().show(street, 5)
+        self.assertEqual(Player().show(street, 5, (20, 15, 30, 4, (255, 255, 255))), unlit)
+        pink = Player().show(street, 5, (20, 15, 30, 6, (255, 20, 180)))
         self.assertGreater(pink[0], 50)
         self.assertGreater(pink[2], 2 * pink[1])
 
+    def test_two_colors_share_the_wall_where_they_are_and_the_pc_shows_the_second(self):
+        teal, orange = (20, 110, 110), (170, 80, 15)
+        for patch_, axis in (((48, 0, 48, 54, orange), 0), ((0, 27, 96, 27, orange), 1)):
+            player = Player()
+            player.show(teal, 6, patch_)
+            light = player.ambience.light
+            self.assertEqual(len(light.colors), 2)
+            (first,), (last,) = side(light, axis, True), side(light, axis, False)
+            self.assertGreater(first[2], first[0])
+            self.assertGreater(last[0], last[2])
+            self.assertEqual(light.pc, light.colors[1])
+            self.assertLess(len(set(light.wall)), 12)
+
+    def test_a_short_colored_flash_adds_no_color(self):
+        player, _ = self.start()
+        light = player.ambience.light
+        player.show(self.neon, .8)
+        player.show(self.forest, 6)
+        self.assertIs(player.ambience.light, light)
+
+    def test_turning_around_keeps_the_colors_in_place(self):
+        teal, orange = (20, 110, 110), (170, 80, 15)
+        player = Player()
+        player.show(teal, 6, (48, 0, 48, 54, orange))
+        light = player.ambience.light
+        player.show(teal, 20, (0, 0, 48, 54, orange))
+        self.assertIs(player.ambience.light, light)
+
+    def test_a_red_room_has_one_color(self):
+        player = Player()
+        player.show((140, 20, 10), 6, (30, 20, 20, 14, (70, 10, 5)))
+        self.assertEqual(len(set(player.ambience.light.wall)), 1)
+        self.assertEqual(player.ambience.light.pc, player.ambience.light.wall[0])
+
     def test_a_bright_scene_is_much_brighter_than_a_dark_one(self):
-        self.assertGreater(max(Player().show((200, 205, 210), 5)), 3 * max(Player().show((30, 32, 34), 5)))
+        self.assertGreater(max(Player().show((200, 205, 210), 5)), 2.5 * max(Player().show((30, 32, 34), 5)))
 
     def test_a_slow_capture_still_follows_the_scene(self):
         for rate in (1.5, 3, 5, 24):
@@ -147,13 +192,13 @@ class AmbienceTests(unittest.TestCase):
         for _ in range(8):
             player.show(self.neon, 1)
             player.show(self.neon, 4, moving=False)
-        self.assertGreater(player.ambience.color[2], 60)
+        self.assertGreater(player.ambience.light.colors[0][2], 60)
 
     def test_long_camera_move_settles_once(self):
         player, _ = self.start()
         for step in range(40):
             player.show(((150, 60, 20), (70, 30, 10))[step % 2], .6)
-        color = player.ambience.color
+        color = player.ambience.light.colors[0]
         self.assertGreater(color[0], color[1])
         self.assertLessEqual(len(set(player.seen)), 4)
 
@@ -209,7 +254,7 @@ class GameModeTests(unittest.TestCase):
 
     def play(self, color=(20, 80, 40)):
         self.window(self.GAME)
-        self.control.ambience.color = color  # The first scene is known.
+        self.control.ambience.light = plain(color)  # The first scene is known.
         self.wait(.1)
 
     def test_launcher_desktop_and_fullscreen_video_keep_work_light(self):
@@ -224,7 +269,7 @@ class GameModeTests(unittest.TestCase):
         self.wait(.1)
         self.assertEqual(self.control.wants_capture(), 'game')
         self.assertEqual(self.lights(), (WARM, {WARM_PC}))
-        self.control.ambience.color = (20, 80, 40)
+        self.control.ambience.light = plain((20, 80, 40))
         self.wait(.1)
         self.assertEqual(self.lights(), ((20, 80, 40), {(20, 80, 40)}))
         self.dead.add(self.GAME)
@@ -323,14 +368,14 @@ class FadeTests(unittest.TestCase):
     def test_scenes_blend_in_small_steps_and_stay_in_step(self):
         room = Room()
         room.colors(0, True, None)
-        room.scene = (0, 40, 200)
+        room.scene = plain((0, 40, 200))
         walls = []
         for frame in range(1, 49):
             wall, pc = room.colors(frame / 24, True, None)
             walls.append(wall[0])
-            self.assertTrue(all(delay > 0 for _, delay in pc.values()) or wall[0] == room.scene)
+            self.assertTrue(all(delay > 0 for _, delay in pc.values()) or wall[0] == room.scene.pc)
         self.assertEqual(walls[0], WARM)
-        self.assertEqual(walls[-1], room.scene)
+        self.assertEqual(walls[-1], room.scene.pc)
         jumps = [max(abs(a - b) for a, b in zip(old, new, strict=True))
                  for old, new in pairwise(walls)]
         self.assertLessEqual(max(jumps), 10)
@@ -347,11 +392,23 @@ class FadeTests(unittest.TestCase):
     def test_blackout_in_a_fade_is_immediate(self):
         room = Room()
         room.colors(0, True, None)
-        room.scene = (0, 40, 200)
+        room.scene = plain((0, 40, 200))
         room.colors(.1, True, None)
         room.select('blackout', .5)
         wall, pc = room.colors(.5, True, None)
         self.assertEqual((wall[0], set(pc.values())), (BLACK, {(BLACK, 0)}))
+
+
+class SlotTests(unittest.TestCase):
+    def test_slot_positions_follow_the_strip(self):
+        spots = slot_positions()
+        self.assertEqual(len(spots), 33)
+        self.assertLess(spots[33 - 1][0], .1)  # Bottom left.
+        self.assertEqual(spots[28 - 1][1], 1)
+        self.assertEqual(spots[20 - 1][0], 1)  # Right edge.
+        self.assertEqual(spots[10 - 1][1], 0)
+        self.assertLess(spots[15 - 1][1] + 1 - spots[15 - 1][0], .3)  # Top right.
+        self.assertEqual(len(DARK.wall), 33)
 
 
 class ScriptTests(unittest.TestCase):

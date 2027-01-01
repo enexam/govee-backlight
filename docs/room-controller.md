@@ -37,10 +37,12 @@ The controller recognizes games without a list of titles. A window is a game whe
 
 A small KWin script reports the process ID of the active window and whether the window fills the monitor. It does not read window titles. The controller loads the script at startup and removes it on exit.
 
-One color lights the wall and the PC. Its brightness follows the scene, down to black.
+The lights use one to three colors of the scene. Their brightness follows the scene, down to black.
 
 - **Scene changes:** the controller checks 5 pictures per second. It changes the color after about 2 seconds of movement in a steady new scene, or about 8 seconds of movement through changing scenes. Time without movement does not count. The lights fade to the new color in 1.5 seconds, also when a game starts or ends. Commands, blinks and the strip switch act at once.
-- **Color:** the strongest hue in the picture sets the color, so a small neon sign counts more than a large brown wall. The outer border and white or pale highlights do not count, because they are mostly HUD elements and lamps.
+- **Colors:** the colors that cover the most of the picture win, and vivid colors count more. A scene with one color gives one color. The outer border and white or pale highlights do not count, because they are mostly HUD elements and lamps.
+- **Wall:** each color takes the side of the wall where it is in the picture, left to right or top to bottom, with a blend between them. It stays there until the scene changes, also when the camera turns.
+- **PC:** it shows the second color, or the only one.
 - **Menus and maps:** a still picture does not replace the remembered scene. An animated menu can replace it.
 - **Darkness:** a dark scene turns both outputs black, even if it contains a white lamp. A fully black screen does so after 6 seconds, so short loading screens keep the scene.
 - **Start:** the work light stays until the first scene is known.

@@ -184,7 +184,7 @@ class Room:
         self.delays = {name: ms / 1000 for name, ms in delays_ms.items()}
         self.override = None
         self.alarm_since = None
-        self.scene = None  # The ambience of the game in front, if there is one.
+        self.scene = None  # The light of the game in front, if there is one.
         self.fade = Fade()
 
     @property
@@ -204,15 +204,16 @@ class Room:
         if alarm and now - self.alarm_since >= ALARM_BLINKS * BLINK_SECONDS:
             self.alarm_since = None  # The return to the previous scene is also a timed edge.
         if self.alarm_since is not None:
-            wall, pc = scene('5', now - self.alarm_since)
+            color, pc = scene('5', now - self.alarm_since)
         else:
-            wall, pc = scene(SCENE_KEYS.get(self.mode, SCENE_KEYS[WORK]), 0)
+            color, pc = scene(SCENE_KEYS.get(self.mode, SCENE_KEYS[WORK]), 0)
+        wall = [color] * 33
         fading = False
         if self.alarm_since is not None or self.override is not None:
             self.fade.jump()  # Blinks and commands act at once.
         else:
-            (wall, pc), fading = self.fade.step((self.scene, self.scene) if self.mode == GAME else (wall, pc), now)
-        wall = [wall] * 33
+            goal = (*self.scene.wall, self.scene.pc) if self.mode == GAME else (*wall, pc)
+            (*wall, pc), fading = self.fade.step(goal, now)
         if self.alarm_since is None and self.mode == SCREEN:
             wall = screen
         if not power:
@@ -296,10 +297,10 @@ class Controller:
             # Another window is not part of the game scene.
             self.ambience.paused = not self.games.focused
             self.ambience.pause()
-        scene_color = self.ambience.color if self.games.active(now) else None
-        if scene_color != self.room.scene:
-            log(f'Game light: {scene_color or "released"}.')
-        self.room.scene = scene_color
+        light = self.ambience.light if self.games.active(now) else None
+        if light != self.room.scene:
+            log('Game light: ' + ('released' if light is None else ' + '.join(map(str, light.colors)) or 'black') + '.')
+        self.room.scene = light
 
     def allow_capture(self):
         self.screen_blocked = self.screen_refused = False
