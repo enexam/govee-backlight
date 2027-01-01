@@ -28,6 +28,7 @@ from .lighting import (
     GPU,
     PORT,
     SCENES,
+    WARM,
     acquire_lights_lock,
     direct_color,
     pause_service,
@@ -41,11 +42,21 @@ def delay_text(delays_ms):
     return f'GPU {delays_ms[GPU]} ms, fans {delays_ms[BOARD]} ms'
 
 
+def scale(rgb, percent):
+    r, g, b = (round(channel * percent / 100) for channel in rgb)
+    return r, g, b
+
+
+WORK_KEYS = ('1', '2')
+MAX_WALL_PERCENT = 160  # The red channel of the warm wall reaches 246 of 255.
+
+
 class Preview:
     def __init__(self, delays_ms=DELAYS_MS):
         self.delays_ms = dict(delays_ms)
         self.alarm_delays: dict[str, float] = dict.fromkeys(DEVICES, 0)
         self.pending: dict[str, deque] = {name: deque() for name in DEVICES}
+        self.wall_percent = 100
         self.key = '1'
         self.previous = '1'
         self.since = 0
@@ -58,6 +69,13 @@ class Preview:
         # Shift both outputs together, and keep the calibrated gap between them.
         if all(0 <= delay + step <= 750 for delay in self.delays_ms.values()):
             self.delays_ms = {name: delay + step for name, delay in self.delays_ms.items()}
+
+    def adjust_wall(self, key):
+        step = -10 if key == 'd' else 10
+        self.wall_percent = min(MAX_WALL_PERCENT, max(10, self.wall_percent + step))
+
+    def wall_text(self):
+        return f'Work wall: {self.wall_percent}% · RGB {scale(WARM, self.wall_percent)}'
 
     def clear_pending(self):
         for queue in self.pending.values():
@@ -98,6 +116,8 @@ class Preview:
             # The return to the original scene is also a timed edge.
             self.key = self.previous
         wall, pc = scene(self.key, now - self.since)
+        if self.key in WORK_KEYS:
+            wall = scale(wall, self.wall_percent)
         if self.power:
             strip.send([wall] * 33)
         else:
@@ -216,6 +236,7 @@ def run(stack):
     for key, (name, _, _) in SCENES.items():
         print(f'  {key}  {name}')
     print(f'  +/-  PC delay for next alarm: {delay_text(DELAYS_MS)} (+ if PC blinks first, - if wall blinks first)')
+    print('  D/B  Dimmer or brighter wall for keys 1 and 2')
     print('  Q  Restore and quit (automatic after 10 minutes)')
     fd = sys.stdin.fileno()
     stack.callback(termios.tcsetattr, fd, termios.TCSANOW, termios.tcgetattr(fd))
@@ -240,6 +261,9 @@ def run(stack):
             if key in ('+', '=', '-'):
                 preview.adjust_delay(key)
                 print(f'Next alarm: PC delay {delay_text(preview.delays_ms)} · Press 5 to test', flush=True)
+            elif key in ('d', 'b'):
+                preview.adjust_wall(key)
+                print(preview.wall_text(), flush=True)
             elif key in SCENES:
                 preview.select(key, time.monotonic())
 
