@@ -8,6 +8,10 @@ data=${XDG_DATA_HOME:-$HOME/.local/share}
 lib=$HOME/.local/lib/govee-backlight
 device_env=$config/govee-backlight/device.env
 
+if [ -e "${XDG_STATE_HOME:-$HOME/.local/state}/govee-backlight/previous-services" ]; then
+    printf '%s\n' 'Run scripts/room-service disable before updating, then enable it again.' >&2
+    exit 1
+fi
 if systemctl --user is-active --quiet govee-backlight.service govee-backlight-configure.service; then
     printf '%s\n' 'Stop Govee Backlight or finish choosing the monitor before updating.' >&2
     exit 1

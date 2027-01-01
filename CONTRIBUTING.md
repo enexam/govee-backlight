@@ -4,13 +4,13 @@
 
 | Path | Contents |
 | --- | --- |
-| `src/govee_backlight/` | The application: `backlight.py` (capture, portal, strip protocol), `processing.py` (sampling and filters), `preset.py` (color presets). |
+| `src/govee_backlight/` | The application: `backlight.py` (capture, portal, strip protocol), `processing.py` (sampling and filters), `preset.py` (color presets), `controller.py` (room controller), `pc.py` (OpenRGB output), `lighting.py` (shared scenes and locks), `preview.py` and `timing.py` (manual lighting tests). |
 | `tests/` | Unit tests. They need no screen, strip or desktop libraries. |
 | `tools/` | `benchmark.py` (offline pipeline benchmark) and `slot_pattern.py` (strip slot diagnostic). |
 | `test-pages/` | Fullscreen pages for live checks: `calibrate.html` (layout) and `tune.html` (color). |
 | `packaging/` | systemd user units and KDE desktop entries. |
 | `examples/profile.example.toml` | Processing profile with every setting and its range. |
-| `scripts/` | `install.sh` and the `govee-backlight-preset` launcher. |
+| `scripts/` | `install.sh`, `room-service` (room controller at login), and the `govee-backlight-preset`, `govee-room` and `lighting-preview` launchers. |
 
 ## Development
 

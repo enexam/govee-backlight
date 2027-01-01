@@ -31,9 +31,13 @@ govee-backlight-preset show
 govee-backlight-preset --cycle 15
 ```
 
+The optional [room controller](docs/room-controller.md) adds steady scenes, blackout and the OpenRGB lights of one specific PC.
+
 See [configuration](docs/configuration.md), [design](docs/design.md), [protocol](docs/protocol.md), [network](docs/network.md), and [contributing](CONTRIBUTING.md).
 
 ## Uninstall
+
+If the room controller is enabled, run `scripts/room-service disable` first.
 
 ```sh
 systemctl --user stop govee-backlight.service govee-backlight-configure.service

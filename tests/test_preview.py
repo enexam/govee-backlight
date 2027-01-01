@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from unittest.mock import Mock, call, patch
 
 from govee_backlight import preview
+from govee_backlight.lighting import WARM
 
 
 class PreviewTests(unittest.TestCase):
@@ -29,11 +30,11 @@ class PreviewTests(unittest.TestCase):
         self.tick(1, 'on')
         self.tick(2, 'on')
         self.strip.enable.assert_called_once()
-        self.assertEqual(self.strip.send.call_args_list, [call([preview.WARM] * 33)] * 2)
+        self.assertEqual(self.strip.send.call_args_list, [call([WARM] * 33)] * 2)
         self.pc.assert_called_once_with((255, 255, 255))
         self.session.select('2', 3)
         self.tick(3)
-        self.strip.send.assert_called_with([preview.WARM] * 33)
+        self.strip.send.assert_called_with([WARM] * 33)
         self.pc.assert_called_with((255, 171, 104))
 
     def test_confirm_power_switch_but_ignore_misses(self):

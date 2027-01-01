@@ -9,6 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from .lighting import CONTROLLER_UNIT
 from .processing import Profile
 
 CONFIG = Path.home() / '.config' / 'govee-backlight' / 'profile.toml'
@@ -59,10 +60,15 @@ def write(path, text):
         tmp.unlink(missing_ok=True)
 
 
+def is_active(unit):
+    return not subprocess.run(['systemctl', '--user', 'is-active', '--quiet', unit], check=False).returncode
+
+
 def restart():
-    subprocess.run(['systemctl', '--user', 'restart', UNIT], check=True)
-    result = subprocess.run(['systemctl', '--user', 'is-active', '--quiet', UNIT], check=False)
-    return not result.returncode
+    # Starting the screen-only unit would stop the room controller, so restart whichever one owns the strip.
+    unit = CONTROLLER_UNIT if is_active(CONTROLLER_UNIT) else UNIT
+    subprocess.run(['systemctl', '--user', 'restart', unit], check=True)
+    return is_active(unit)
 
 
 def parse_args(argv=None):
