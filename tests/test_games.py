@@ -62,6 +62,28 @@ class IdentifyTests(unittest.TestCase):
         self.assertIsNone(self.name('firefox', 'app-firefox@1.service', SteamAppId='620'))
         self.assertIsNone(identify(8, self.root))
 
+    def process(self, pid, parent, unit, comm='game'):
+        folder = self.root / str(pid)
+        folder.mkdir()
+        (folder / 'comm').write_text(comm + '\n')
+        (folder / 'environ').write_bytes(b'')
+        (folder / 'cgroup').write_text(f'0::/user.slice/{unit}\n')
+        (folder / 'status').write_text(f'Name:\t{comm}\nPPid:\t{parent}\n')
+
+    def test_a_game_in_its_own_unit_belongs_to_its_launcher(self):
+        self.process(1, 0, 'init.scope', 'systemd')
+        self.process(20, 1, 'app-kerbal\\x2dspace\\x2dprogram@5ab.service')
+        self.process(21, 20, 'kerbal-title-20-1798826460.scope')
+        self.assertEqual(identify(21, self.root), 'kerbal-space-program')
+        # The nearest entry decides, and a program without any entry above it is not a game.
+        self.process(22, 21, 'app-mpv@1.service', 'mpv')
+        self.process(23, 22, 'helper.scope')
+        self.process(24, 21, 'app-firefox@1.service', 'firefox')
+        self.process(25, 1, 'tool.scope')
+        self.process(26, 999, 'orphan.scope')
+        for pid in (22, 23, 24, 25, 26):
+            self.assertIsNone(identify(pid, self.root), pid)
+
     def test_entry_names_and_categories(self):
         self.assertEqual(launch_entry(UNIT + r'app-Portal\x202@6d3.service'), 'Portal 2')
         self.assertIsNone(launch_entry('0::/user.slice/session-2.scope'))

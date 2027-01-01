@@ -13,6 +13,7 @@ KWIN = 'org.kde.KWin'
 SCRIPT_NAME = 'govee-room-games'
 # Launchers may close one window before they open the next one.
 LEAVE_SECONDS = 2.0
+MAX_PARENTS = 10
 # Launchers set these for the game and not for their own windows.
 MARKERS = {'SteamAppId': 'Steam', 'SteamGameId': 'Steam', 'HEROIC_APP_NAME': 'Heroic', 'LUTRIS_GAME_UUID': 'Lutris'}
 LAUNCHERS = re.compile(r'steam|steam\.exe|steamwebhelper|heroic|electron\d*|lutris|prismlauncher')
@@ -77,6 +78,23 @@ def entry_categories(name):
     return []
 
 
+def started_by(folder):
+    """Return the desktop entry of a process, or of the nearest program above it that has one.
+
+    Some launchers start the game in a unit of its own, which does not name an entry.
+    """
+    for _ in range(MAX_PARENTS):
+        if entry := launch_entry((folder / 'cgroup').read_text()):
+            return entry
+        with suppress(OSError):
+            if found := re.search(r'^PPid:\s*(\d+)$', (folder / 'status').read_text(), re.MULTILINE):
+                folder = folder.parent / found[1]
+                if (folder / 'cgroup').exists():
+                    continue
+        return None
+    return None
+
+
 def identify(pid, proc=Path('/proc')):
     """Name the game that owns a process, or return None."""
     folder = proc / str(pid)
@@ -84,7 +102,7 @@ def identify(pid, proc=Path('/proc')):
         name = (folder / 'comm').read_text().strip().lower()
         pairs = (item.partition('=') for item in (folder / 'environ').read_bytes().decode(errors='replace').split('\0'))
         environment = {key: value for key, _, value in pairs if key in MARKERS}
-        entry = launch_entry((folder / 'cgroup').read_text())
+        entry = started_by(folder)
     except OSError:
         return None
     categories = entry_categories(entry) if entry else []

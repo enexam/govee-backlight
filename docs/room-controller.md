@@ -33,7 +33,7 @@ A manual choice stays until the next command or restart. A choice made during a 
 The controller recognizes games without a list of titles. A window is a game when both conditions are true:
 
 - It is the active window and it is full screen, or it is borderless and covers the monitor. A windowed or maximized program is not a game.
-- Its process has the game variable of Steam, Heroic or Lutris, or it was started from a desktop entry in the `Game` category. Launchers and browsers never count.
+- Its process has the game variable of Steam, Heroic or Lutris, or it was started from a desktop entry in the `Game` category, directly or by the launcher of that entry. Launchers and browsers never count.
 
 A small KWin script reports the process ID of the active window and whether the window fills the monitor. It does not read window titles. The controller loads the script at startup and removes it on exit.
 
