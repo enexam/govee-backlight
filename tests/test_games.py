@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from govee_backlight import games
-from govee_backlight.ambience import FPS, Ambience, pc_color
+from govee_backlight.ambience import FPS, Ambience
 from govee_backlight.controller import Controller, Wall
 from govee_backlight.games import Games, Process, entry_categories, identify, launch_entry
 from govee_backlight.lighting import BLACK, DEVICES, WARM
@@ -88,15 +88,15 @@ def picture(rgb, *patches):
 class Player:
     """Show pictures to the ambience at its capture rate."""
 
-    def __init__(self):
-        self.ambience, self.frame, self.seen = Ambience(), 0, []
+    def __init__(self, rate=FPS):
+        self.ambience, self.frame, self.seen, self.rate = Ambience(), 0, [], rate
 
     def show(self, rgb, seconds, *patches, moving=True):
-        for _ in range(round(seconds * FPS)):
+        for _ in range(round(seconds * self.rate)):
             self.frame += 1
             shift = self.frame * 7 % 40 if moving else 0
             mark = (20 + shift, 20, 12, 10, tuple(min(255, c + 12) for c in rgb))
-            self.seen.append(self.ambience.apply(picture(rgb, mark, *patches), WIDTH * 4, 0, self.frame / FPS))
+            self.seen.append(self.ambience.apply(picture(rgb, mark, *patches), WIDTH * 4, 0, self.frame / self.rate))
         return self.ambience.color
 
 
@@ -124,6 +124,19 @@ class AmbienceTests(unittest.TestCase):
         self.assertEqual(player.show((180, 180, 190), 60, moving=False), forest)
         self.assertEqual(player.show(self.forest, 10), forest)
 
+    def test_a_slow_capture_still_follows_the_scene(self):
+        for rate in (1.5, 3, 5, 24):
+            player = Player(rate)
+            player.show(self.forest, 8)
+            self.assertGreater(player.show(self.neon, 20)[2], 60, rate)
+
+    def test_a_player_who_often_stops_still_changes_the_scene(self):
+        player, _ = self.start()
+        for _ in range(8):
+            player.show(self.neon, 1)
+            player.show(self.neon, 4, moving=False)
+        self.assertGreater(player.ambience.color[2], 60)
+
     def test_long_camera_move_settles_once(self):
         player, _ = self.start()
         for step in range(40):
@@ -141,11 +154,10 @@ class AmbienceTests(unittest.TestCase):
         self.assertEqual(player.show((3, 3, 4), 10, (40, 20, 6, 6, (255, 220, 150))), BLACK)
         self.assertNotEqual(player.show(self.forest, 8), BLACK)
 
-    def test_work_stays_brighter_and_the_pc_stays_mostly_dark(self):
+    def test_a_white_game_stays_below_the_work_light(self):
         player = Player()
         white = player.show((240, 240, 240), 8)
         self.assertLess(max(white), max(WARM))
-        self.assertLessEqual(max(pc_color(white)), 15)
 
     def test_paused_ambience_ignores_the_picture(self):
         player, forest = self.start()
@@ -204,7 +216,7 @@ class GameModeTests(unittest.TestCase):
         self.assertEqual(self.lights(), (WARM, {WARM_PC}))
         self.control.ambience.color = (20, 80, 40)
         self.wait(.1)
-        self.assertEqual(self.lights(), ((20, 80, 40), {(2, 8, 4)}))
+        self.assertEqual(self.lights(), ((20, 80, 40), {(20, 80, 40)}))
         self.dead.add(self.GAME)
         self.wait(.1)
         self.wait(2.1)
@@ -222,7 +234,7 @@ class GameModeTests(unittest.TestCase):
         self.assertEqual(self.lights(), (WARM, {WARM_PC}))
         self.assertEqual(self.control.wants_capture(), 'game')
         self.window(self.GAME)
-        self.assertEqual(self.lights(), ((20, 80, 40), {(2, 8, 4)}))
+        self.assertEqual(self.lights(), ((20, 80, 40), {(20, 80, 40)}))
         self.assertFalse(self.control.ambience.paused)
 
     def test_blackout_in_a_game_ends_with_the_game(self):

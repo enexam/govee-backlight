@@ -8,17 +8,23 @@ if [ -d "$here/../src/govee_backlight" ]; then
         # KDE ties the monitor grant to the calling app. From a terminal that is the terminal, so the
         # grant would not match. A user service has the same identity as the installed service.
         unit=govee-room-trial.service
+        log=${XDG_STATE_HOME:-$HOME/.local/state}/govee-backlight/trial.log
+        mkdir -p -- "${log%/*}"
+        : > "$log"
         systemd-run --user --quiet --collect --wait --pipe --unit="$unit" \
             -p KillMode=mixed -p TimeoutStopSec=90 --setenv=PATH --setenv=PYTHONPATH \
             --setenv=GOVEE_STRIP_IP="${GOVEE_STRIP_IP:-}" --setenv=GOVEE_STRIP_DEVICE="${GOVEE_STRIP_DEVICE:-}" \
             "$(command -v uv)" run --python /usr/bin/python3 --no-project --with openrgb-python==0.3.8 \
-            python -u -m govee_backlight.controller "$@" </dev/null &
+            python -u -m govee_backlight.controller "$@" </dev/null >"$log" 2>&1 &
         runner=$!
+        tail -n +1 -f --pid="$runner" "$log" &
+        viewer=$!
         # A background job ignores Ctrl-C, so the last messages still arrive while the service stops.
         trap 'systemctl --user stop "$unit"' INT TERM HUP
         status=0
         wait "$runner" || status=$?
         if kill -0 "$runner" 2>/dev/null; then wait "$runner" || status=$?; fi
+        wait "$viewer" || true
         exit "$status"
     fi
 else

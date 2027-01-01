@@ -37,9 +37,9 @@ The controller recognizes games without a list of titles. A window is a game whe
 
 A small KWin script reports the process ID of the active window and whether the window fills the monitor. It does not read window titles. The controller loads the script at startup and removes it on exit.
 
-One color lights the whole wall. The PC shows the same color at 10%.
+One color lights the wall and the PC. Its brightness follows the scene, down to black.
 
-- **Scene changes:** the lights cut to a new color after about 3 to 4 seconds of a steady new scene, or after about 11 to 15 seconds of constant movement. There are no fades.
+- **Scene changes:** the lights cut to a new color after about 4 seconds of movement in a steady new scene, or about 15 seconds of movement through changing scenes. Time without movement does not count. There are no fades.
 - **HUD and highlights:** the outer border and the brightest 20% of the picture do not count.
 - **Menus and maps:** a still picture does not replace the remembered scene. An animated menu can replace it.
 - **Darkness:** a dark scene turns both outputs black, even if it contains a lamp. A fully black screen does so after 6 seconds, so short loading screens keep the scene.
@@ -56,7 +56,7 @@ scripts/govee-room run       # keeps running in this terminal; Ctrl-C restores n
 scripts/govee-room blackout  # from a second terminal
 ```
 
-This needs `uv`. It runs as the temporary user service `govee-room-trial.service`, because KDE ties the monitor grant to the calling app and would not accept it from a terminal. It pauses `govee-backlight.service` and `openrgb-resume-watch.service` if they are active, and restarts them on exit.
+The messages of the last run stay in `~/.local/state/govee-backlight/trial.log`. This needs `uv`. It runs as the temporary user service `govee-room-trial.service`, because KDE ties the monitor grant to the calling app and would not accept it from a terminal. It pauses `govee-backlight.service` and `openrgb-resume-watch.service` if they are active, and restarts them on exit.
 
 ## Start it at login
 

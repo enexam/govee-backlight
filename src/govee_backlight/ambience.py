@@ -17,16 +17,11 @@ SCENE_SECONDS = 4.0
 PAN_SECONDS = 15.0
 BLACK_SCREEN_SECONDS = 6.0
 CHANGE = .45  # Share of the brighter color.
-COVERAGE = .7
 AGREEMENT = .8
 # A mean is darker and paler than the picture looks. White stays below the work light.
 PEAK, GAMMA, SATURATION, GREY_WEIGHT = 150, .7, 1.8, 10
 DARK_BELOW, LIT_ABOVE = 16, 24  # Peak wall channel. The gap stops switching around the limit.
-PC_SHARE = .1
-
-
-def pc_color(wall):
-    return tuple(round(channel * PC_SHARE) for channel in wall)
+LONGEST_STEP = 1.0  # Count a gap between two pictures as at most this many seconds.
 
 
 def differs(new, old):
@@ -41,7 +36,8 @@ def differs(new, old):
 class Ambience:
     """Cut to a new color only after the scene itself has changed.
 
-    A still picture is a menu, a map or a loading screen, so it never replaces the
+    Only pictures that move count as time in a scene. A player may stop and look around, and the
+    picture rate does not matter. A still picture is a menu, a map or a loading screen, so it never replaces the
     remembered scene. A screen that stays fully black does.
     """
 
@@ -58,8 +54,12 @@ class Ambience:
 
     def pause(self):
         """Forget recent pictures but keep the scene."""
+        self.previous = self.black_since = self.seen_at = None
+        self.restart()
+
+    def restart(self):
         self.history = deque()
-        self.previous = self.black_since = None
+        self.moved = 0.0  # Seconds of moving picture since the last cut.
 
     def apply(self, pixels, stride, offset, now):
         if not self.paused:
@@ -74,6 +74,8 @@ class Ambience:
 
     def observe(self, points, now):
         previous, self.previous = self.previous, points
+        step = 0.0 if self.seen_at is None else min(now - self.seen_at, LONGEST_STEP)
+        self.seen_at = now
         if max(map(max, points)) <= DARK_PIXEL:
             if self.black_since is None:
                 self.black_since = now
@@ -84,13 +86,14 @@ class Ambience:
         moving = previous is not None and MOVING_SHARE * len(points) <= sum(
             channel_delta(a, b) > MOVING_DELTA for a, b in zip(points, previous, strict=True))
         if moving or self.color is None:
-            self.history.append((now, self.scene_color(points)))
-        while self.history and now - self.history[0][0] > PAN_SECONDS:
+            self.moved += step
+            self.history.append((self.moved, self.scene_color(points)))
+        while self.history and self.moved - self.history[0][0] > PAN_SECONDS:
             self.history.popleft()
-        new = self.settled(now)
+        new = self.settled()
         if new is not None and (self.color is None or differs(new, self.color)):
             self.color = new
-            self.history.clear()  # The next cut needs its own evidence.
+            self.restart()  # The next cut needs its own evidence.
 
     def scene_color(self, points):
         points = sorted(points, key=lambda rgb: 54 * rgb[0] + 183 * rgb[1] + 19 * rgb[2])
@@ -106,12 +109,12 @@ class Ambience:
         color = tuple(round(channel * scale) for channel in vivid)
         return color if max(color) >= DARK_BELOW else BLACK
 
-    def settled(self, now):
+    def settled(self):
         """Return the color of a steady scene, or the middle of a long camera move."""
         for seconds, agreement in ((SCENE_SECONDS, AGREEMENT), (PAN_SECONDS, 0)):
-            colors = [color for at, color in self.history if now - at <= seconds]
-            if len(colors) < COVERAGE * seconds * FPS:
+            if self.moved < seconds:
                 continue
+            colors = [color for at, color in self.history if self.moved - at <= seconds]
             middle = tuple(round(statistics.median(channel)) for channel in zip(*colors, strict=True))
             if max(middle) < DARK_BELOW:
                 middle = BLACK

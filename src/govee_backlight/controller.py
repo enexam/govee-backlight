@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import ambience, backlight
-from .ambience import Ambience, pc_color
+from .ambience import Ambience
 from .backlight import (
     DEFAULT_CONFIG,
     NETWORK_ERRORS,
@@ -183,7 +183,7 @@ class Room:
         if self.alarm_since is None and self.mode == SCREEN:
             wall = screen
         elif self.alarm_since is None and self.mode == GAME:
-            wall, pc = [self.scene] * 33, pc_color(self.scene)
+            wall, pc = [self.scene] * 33, self.scene
         if not power:
             pc = BLACK
         delayed = alarm and power
@@ -265,7 +265,10 @@ class Controller:
             # Another window is not part of the game scene.
             self.ambience.paused = not self.games.focused
             self.ambience.pause()
-        self.room.scene = self.ambience.color if self.games.active(now) else None
+        scene_color = self.ambience.color if self.games.active(now) else None
+        if scene_color != self.room.scene:
+            log(f'Game light: {scene_color or "released"}.')
+        self.room.scene = scene_color
 
     def allow_capture(self):
         self.screen_blocked = self.screen_refused = False
