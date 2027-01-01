@@ -96,6 +96,18 @@ def sample_offsets(stride, inset, left_y, right_y, top_x, bottom_x):
     return tuple(tuple(region) for region in regions)
 
 
+@lru_cache(maxsize=1)
+def slot_positions():
+    """Return where each strip slot is on the monitor: x from the left and y from the top, 0 to 1."""
+    spots = [[] for _ in range(33)]
+    for edge, slots in EDGE_SLOTS.items():
+        for position, slot in enumerate(slots):
+            axis = (position + .5) / len(slots)
+            spots[slot - 1].append({'bottom': (axis, 1.0), 'right': (1.0, 1 - axis),
+                                    'top': (1 - axis, 0.0), 'left': (0.0, axis)}[edge])
+    return tuple(tuple(sum(values) / len(spot) for values in zip(*spot, strict=True)) for spot in spots)
+
+
 def frame_valid(pixels, stride, offset):
     return stride >= WIDTH * 4 and offset >= 0 and len(pixels) >= offset + stride * (HEIGHT - 1) + WIDTH * 4
 

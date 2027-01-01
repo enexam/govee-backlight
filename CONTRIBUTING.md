@@ -4,7 +4,7 @@
 
 | Path | Contents |
 | --- | --- |
-| `src/govee_backlight/` | The application: `backlight.py` (capture, portal, strip protocol), `processing.py` (sampling and filters), `preset.py` (color presets), `controller.py` (room controller), `pc.py` (OpenRGB output), `lighting.py` (shared scenes and locks), `preview.py` and `timing.py` (manual lighting tests). |
+| `src/govee_backlight/` | The application: `backlight.py` (capture, portal, strip protocol), `processing.py` (sampling and filters), `preset.py` (color presets), `controller.py` (room controller), `games.py` (game detection), `ambience.py` (room color from a game picture), `pc.py` (OpenRGB output), `lighting.py` (shared scenes and locks), `preview.py` and `timing.py` (manual lighting tests). |
 | `tests/` | Unit tests. They need no screen, strip or desktop libraries. |
 | `tools/` | `benchmark.py` (offline pipeline benchmark) and `slot_pattern.py` (strip slot diagnostic). |
 | `test-pages/` | Fullscreen pages for live checks: `calibrate.html` (layout) and `tune.html` (color). |

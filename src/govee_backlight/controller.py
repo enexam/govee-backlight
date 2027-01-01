@@ -7,9 +7,11 @@ import subprocess
 import sys
 import time
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 
-from . import backlight
+from . import ambience, backlight
+from .ambience import Ambience
 from .backlight import (
     DEFAULT_CONFIG,
     NETWORK_ERRORS,
@@ -23,6 +25,7 @@ from .backlight import (
     read_token,
     status_silent,
 )
+from .games import Games, parse_window, watch_windows
 from .lighting import (
     ALARM_BLINKS,
     BLACK,
@@ -42,23 +45,26 @@ BUS_NAME = 'io.github.enexam.GoveeRoom'
 BUS_PATH = '/io/github/enexam/GoveeRoom'
 INTERFACE = f'''<node><interface name="{BUS_NAME}">
 <method name="Select"><arg name="mode" type="s" direction="in"/></method>
+<method name="Window"><arg name="report" type="s" direction="in"/></method>
 <method name="Status"><arg name="text" type="s" direction="out"/></method>
 </interface></node>'''
 WORK = 'work'
 WARM = 'warm'
 DEFAULT = WARM  # The light at login and after `auto`.
 SCREEN = 'screen'
+GAME = 'game'  # Chosen by a running game, never by a command.
 ALARM = 'alarm'
 AUTO = 'auto'
 SCENE_KEYS = {WORK: '1', WARM: '2', 'portal': '3', 'neon': '4', 'blackout': '0'}
 MODES = {
-    AUTO: 'clear the manual choice and return to the normal light (' + DEFAULT + ')',
+    AUTO: f'clear the manual choice: game ambience in a game, otherwise {DEFAULT}',
     SCREEN: 'match the wall to the approved monitor; white PC',
     **{name: SCENES[key][0] for name, key in SCENE_KEYS.items()},
     ALARM: 'three red blinks, then the previous light',
 }
 # Leave the PC on its login profile this long while the strip has not answered yet.
 STRIP_GRACE = 15.0
+FADE_SECONDS = 1.5
 STRIP_RETRY = 2.0
 CAPTURE_RETRY = 15.0
 CAPTURE_ATTEMPTS = 3
@@ -145,6 +151,32 @@ class Wall:
         self.last_colors, self.last_sent = colors, now
 
 
+class Fade:
+    """Blend from the colors that are visible now to new ones, at every strip frame."""
+
+    def __init__(self):
+        self.goal = None
+
+    def jump(self):
+        """Show the next colors at once."""
+        self.goal = None
+
+    def step(self, goal, now):
+        """Return the colors to show, and whether they still move."""
+        if self.goal is None:
+            self.start = self.shown = self.goal = goal
+            self.at = now - FADE_SECONDS
+            return goal, False
+        if goal != self.goal:
+            self.start, self.goal, self.at = self.shown, goal, now
+        moving = self.shown != goal
+        done = 1.0 if now - self.at >= FADE_SECONDS else (now - self.at) / FADE_SECONDS
+        done *= done * (3 - 2 * done)  # Start and end gently.
+        self.shown = tuple(tuple(round(a + done * (b - a)) for a, b in zip(old, new, strict=True))
+                           for old, new in zip(self.start, goal, strict=True))
+        return self.shown, moving
+
+
 class Room:
     """Choose one scene for both outputs. Manual choices win until `auto`."""
 
@@ -152,10 +184,12 @@ class Room:
         self.delays = {name: ms / 1000 for name, ms in delays_ms.items()}
         self.override = None
         self.alarm_since = None
+        self.scene = None  # The light of the game in front, if there is one.
+        self.fade = Fade()
 
     @property
     def mode(self):
-        return self.override or DEFAULT
+        return self.override or (GAME if self.scene is not None else DEFAULT)
 
     def select(self, mode, now):
         if mode not in MODES:
@@ -170,29 +204,40 @@ class Room:
         if alarm and now - self.alarm_since >= ALARM_BLINKS * BLINK_SECONDS:
             self.alarm_since = None  # The return to the previous scene is also a timed edge.
         if self.alarm_since is not None:
-            wall, pc = scene('5', now - self.alarm_since)
+            color, pc = scene('5', now - self.alarm_since)
         else:
-            wall, pc = scene(SCENE_KEYS.get(self.mode, SCENE_KEYS[WORK]), 0)
-        wall = [wall] * 33
-        if self.mode == SCREEN and self.alarm_since is None:
+            color, pc = scene(SCENE_KEYS.get(self.mode, SCENE_KEYS[WORK]), 0)
+        wall = [color] * 33
+        fading = False
+        if self.alarm_since is not None or self.override is not None:
+            self.fade.jump()  # Blinks and commands act at once.
+        else:
+            goal = (*self.scene.wall, self.scene.pc) if self.mode == GAME else (*wall, pc)
+            (*wall, pc), fading = self.fade.step(goal, now)
+        if self.alarm_since is None and self.mode == SCREEN:
             wall = screen
         if not power:
             pc = BLACK
-        delayed = alarm and power
+        delayed = (alarm or fading) and power
         return wall, {name: (pc, self.delays[name] if delayed else 0) for name in DEVICES}
 
 
 class Controller:
-    def __init__(self, wall, pc, profile, *, room=None, clock=time.monotonic):
+    def __init__(self, wall, pc, profile, *, room=None, games=None, clock=time.monotonic):
         self.wall, self.pc, self.profile, self.clock = wall, pc, profile, clock
         self.room = room or Room()
+        self.games = games or Games()
+        self.ambience = Ambience()
+        self.game = None
+        self.chosen_in_game = False
         self.started = clock()
         self.quitting = False
         self.error = None
-        self.idle = self.capture_run = None
+        self.idle = self.capture_run = self.capture_kind = None
+        self.capture_released = False
         self.screen_colors = None
         self.screen_state = 'off'
-        self.screen_blocked = False
+        self.screen_blocked = self.screen_refused = False
         self.screen_failures = 0
         self.screen_retry = 0.0
 
@@ -201,12 +246,14 @@ class Controller:
     def select(self, mode):
         self.room.select(mode, self.clock())
         self.pc.clear()
+        if mode != ALARM:
+            self.chosen_in_game = self.game is not None
         if mode in (SCREEN, AUTO):
             # Asking again is the only way past a closed or refused screen share.
-            self.screen_blocked, self.screen_failures, self.screen_retry = False, 0, 0.0
-            if mode == SCREEN and self.capture_run is None:
+            self.allow_capture()
+            if mode == SCREEN and self.capture_kind != SCREEN:
                 self.screen_state = 'starting'
-        if self.room.mode != SCREEN and self.capture_run is None:
+        if self.capture_wanted() is None and self.capture_run is None:
             self.screen_state = 'off'
         log(f'Selected: {mode}.')
         self.update()
@@ -216,7 +263,48 @@ class Controller:
         if self.wall.power is not None and not self.wall.ready and self.wall.power:
             power = 'reconnecting'
         mode = f'{self.room.mode} ({"manual" if self.room.override else "automatic"})'
-        return f'Light: {mode}\nStrip: {power}\nPC: {self.pc.state}\nScreen matching: {self.screen_state}'
+        game = 'none'
+        if self.game is not None:
+            game = f'{self.game} ({"in front" if self.games.focused else "in the background"})'
+        return f'Light: {mode}\nGame: {game}\nStrip: {power}\nPC: {self.pc.state}\nScreen capture: {self.screen_state}'
+
+    def window(self, text):
+        self.games.window(*parse_window(text), self.clock())
+        self.follow_game()
+        self.update()
+        self.steer()
+
+    def windows_lost(self):
+        """KWin stopped. Without it, no window is known to be in front."""
+        self.games.window(0, False, self.clock())
+
+    def follow_game(self):
+        """Give the lights to the game in front, and take them back when it leaves."""
+        now = self.clock()
+        self.games.poll(now)
+        if self.games.name != self.game:
+            if self.game is not None:
+                log(f'Game ended: {self.game}.')
+                if self.chosen_in_game:
+                    self.room.override, self.chosen_in_game = None, False
+            self.game = self.games.name
+            self.ambience.reset()
+            if self.game is not None:
+                log(f'Game started: {self.game}.')
+                if not self.screen_refused:
+                    self.allow_capture()
+        if self.ambience.paused == self.games.focused:
+            # Another window is not part of the game scene.
+            self.ambience.paused = not self.games.focused
+            self.ambience.pause()
+        light = self.ambience.light if self.games.active(now) else None
+        if light != self.room.scene:
+            log('Game light: ' + ('released' if light is None else ' + '.join(map(str, light.colors)) or 'black') + '.')
+        self.room.scene = light
+
+    def allow_capture(self):
+        self.screen_blocked = self.screen_refused = False
+        self.screen_failures, self.screen_retry = 0, 0.0
 
     def resumed(self):
         log('Resumed from sleep; reconnecting both outputs.')
@@ -253,6 +341,7 @@ class Controller:
         # An exception in a GLib callback would silently end the timer.
         try:
             self.wall.poll(self.clock())
+            self.follow_game()
             self.update()
             self.steer()
         except Exception as error:  # noqa: BLE001 - exit cleanly and let the unit restart
@@ -261,24 +350,36 @@ class Controller:
 
     # Screen capture
 
-    def wants_screen(self):
-        if self.quitting or self.screen_blocked or self.room.mode != SCREEN:
-            return False
+    def capture_wanted(self):
+        """Return what needs the picture of the monitor: screen matching, a game or nothing."""
+        if self.room.mode == SCREEN:
+            return SCREEN
+        # Keep the capture while the game is in the background, so that it returns at once.
+        return GAME if self.game is not None and self.room.override is None else None
+
+    def wants_capture(self):
+        if self.quitting or self.screen_blocked:
+            return None
         # Open capture only with the strip on, but keep it open when the strip switches off.
-        return self.capture_run is not None or (self.wall.power is True and self.clock() >= self.screen_retry)
+        if self.capture_run is None and (self.wall.power is not True or self.clock() < self.screen_retry):
+            return None
+        return self.capture_wanted()
 
     def steer(self):
         """Leave the current main loop when it no longer matches the selection."""
         if self.capture_run is not None:
-            if not self.wants_screen():
+            if self.wants_capture() != self.capture_kind:
+                self.capture_released = True
                 self.capture_run.stop('Releasing screen capture.')
-        elif self.idle is not None and (self.quitting or self.wants_screen()):
+        elif self.idle is not None and (self.quitting or self.wants_capture()):
             self.idle.quit()
 
     def on_colors(self, colors):
-        self.screen_colors = list(colors)
+        if self.capture_kind == SCREEN:
+            self.screen_colors = list(colors)
         self.screen_state = 'live'
         self.screen_failures = 0
+        self.follow_game()
         self.update()
 
     def open_capture(self, stack, run):
@@ -299,8 +400,12 @@ class Controller:
             stack.callback(os.close, remote[0])
         return remote
 
-    def match_screen(self):
+    def watch_screen(self, kind):
         run = self.capture_run = Run()
+        self.capture_kind, self.capture_released = kind, False
+        profile, processor = self.profile, None
+        if kind == GAME:
+            profile, processor = replace(profile, fps=ambience.FPS), self.ambience
         failure = None
         try:
             with ExitStack() as stack:
@@ -308,43 +413,47 @@ class Controller:
                 remote = self.open_capture(stack, run)
                 if not run.stopped:
                     # Capture gets no strip: this controller stays the only writer.
-                    capture_with_fallback(run, remote, None, None, self.profile, on_colors=self.on_colors)
+                    capture_with_fallback(run, remote, None, None, profile,
+                                          on_colors=self.on_colors, processor=processor)
             failure = run.error
         except GrantError as error:
             # KDE already opened its chooser once. A retry would only open it again.
-            self.screen_failures = CAPTURE_ATTEMPTS
+            self.screen_failures, self.screen_refused = CAPTURE_ATTEMPTS, True
             failure = str(error)
         except (RuntimeError, OSError, backlight.GLib.Error) as error:
             failure = str(error)
         finally:
-            self.capture_run = None
+            self.capture_run = self.capture_kind = None
             self.screen_colors = None
-        self.finish_capture(run, failure)
+        self.finish_capture(kind, run, failure)
 
-    def finish_capture(self, run, failure):
-        if self.quitting or self.room.mode != SCREEN:
-            self.screen_state = 'off'
+    def finish_capture(self, kind, run, failure):
+        wanted = self.capture_wanted()
+        if self.quitting or self.capture_released or wanted != kind:
+            self.screen_state = 'starting' if wanted and not self.quitting else 'off'
         elif run.locked:
             self.screen_state = 'waiting for unlock'
         elif failure is not None:
             self.screen_failures += 1
+            self.ambience.reset()  # Never hold the light of a picture that is gone.
             self.screen_blocked = self.screen_failures >= CAPTURE_ATTEMPTS
             self.screen_retry = self.clock() + CAPTURE_RETRY
             self.screen_state = f'failed ({failure}); ' + (
-                'select screen to try again' if self.screen_blocked else 'retrying')
-            log(f'Screen matching {self.screen_state}.')
+                'select screen or auto to try again' if self.screen_blocked else 'retrying')
+            log(f'Screen capture {self.screen_state}.')
         else:
             # The owner or KDE closed the share. Do not reopen it without a new request.
-            self.screen_blocked = True
-            self.screen_state = 'closed; select screen to start it again'
+            self.screen_blocked = self.screen_refused = True
+            self.ambience.reset()
+            self.screen_state = 'closed; select screen or auto to start it again'
 
     def run(self):
         GLib = backlight.GLib
         timer = GLib.timeout_add(max(1, round(1000 / self.profile.fps)), self.tick)
         try:
             while not self.quitting:
-                if self.wants_screen():
-                    self.match_screen()
+                if kind := self.wants_capture():
+                    self.watch_screen(kind)
                     continue
                 self.idle = GLib.MainLoop()
                 self.idle.run()
@@ -364,6 +473,9 @@ def serve_bus(stack, controller):
         try:
             if method == 'Status':
                 invocation.return_value(GLib.Variant('(s)', (controller.status(),)))
+            elif method == 'Window':
+                controller.window(args.unpack()[0])
+                invocation.return_value(None)
             else:
                 controller.select(args.unpack()[0])
                 invocation.return_value(None)
@@ -378,6 +490,7 @@ def serve_bus(stack, controller):
                           GLib.Variant('(su)', (BUS_NAME, do_not_queue)), None, Gio.DBusCallFlags.NONE, 5000, None)
     if reply.unpack()[0] != primary_owner:
         raise RuntimeError('the room controller already runs')
+    return bus
 
 
 def watch_sleep(stack, controller):
@@ -417,7 +530,7 @@ def serve(config):
     with ExitStack() as stack:
         acquire_lights_lock(stack)
         controller = Controller(Wall(lambda: Strip(host, device)), PcLights(), profile)
-        serve_bus(stack, controller)
+        bus = serve_bus(stack, controller)
         for sig in (backlight.signal.SIGINT, backlight.signal.SIGTERM, backlight.signal.SIGHUP):
             stack.callback(GLib.source_remove,
                            backlight.GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, sig, controller.quit))
@@ -428,6 +541,8 @@ def serve(config):
         stack.callback(close_pc, controller.pc)
         stack.callback(controller.wall.release)
         controller.pc.start()
+        stack.callback(controller.games.close)
+        watch_windows(stack, bus, BUS_NAME, BUS_PATH, controller.windows_lost, log)
         log('Room controller running.')
         controller.run()
 
