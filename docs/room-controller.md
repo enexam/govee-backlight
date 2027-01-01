@@ -6,7 +6,7 @@
 
 | Command | Wall | PC |
 | --- | --- | --- |
-| `auto` | Clear the manual choice and return to the default light, `warm` | |
+| `auto` | Clear the manual choice: game ambience during a game, otherwise `warm` | |
 | `work` / `warm` | Steady warm light | White / matching warm |
 | `screen` | Match the approved monitor | White |
 | `portal` / `neon` | Preview scenes 3 and 4 | Nearly dark |
@@ -14,7 +14,7 @@
 | `alarm` | Three red blinks, then the previous light | The same blinks, delayed to match the strip |
 | `status` | Show the light, the strip, the PC and screen matching | |
 
-A manual choice stays until the next command or restart. The commands use the session D-Bus name `io.github.enexam.GoveeRoom`, so KDE shortcuts can run them.
+A manual choice stays until the next command or restart. A choice made during a game also ends with that game. The commands use the session D-Bus name `io.github.enexam.GoveeRoom`, so KDE shortcuts can run them.
 
 ## Behaviour
 
@@ -22,10 +22,32 @@ A manual choice stays until the next command or restart. The commands use the se
 - **Strip unavailable:** if the strip never answers, the PC takes the selected light after 15 seconds. The controller searches for the strip until it answers.
 - **PC unavailable:** the strip continues at its normal rate. The controller reconnects to OpenRGB after 5, 15, then every 60 seconds. If one PC device is missing after 30 seconds, the other one still works.
 - **Timing:** PC writes run on their own thread. Alarms delay the GPU by 302 ms and the motherboard by 273 ms. All other changes are immediate.
-- **Screen matching:** capture uses only the saved monitor grant and starts only when the strip is on. While the screen is locked, the wall shows the default light. If you stop sharing in KDE, capture stays closed until you select `screen` or `auto`. A grant that KDE does not restore, or three failed starts, have the same effect.
+- **Games:** see [game ambience](#game-ambience).
+- **Screen capture:** capture uses only the saved monitor grant and starts only when the strip is on. While the screen is locked, the wall shows the default light. If you stop sharing in KDE, capture stays closed until you select `screen` or `auto`. A grant that KDE does not restore, or three failed starts, have the same effect.
 - **Sleep:** after resume, the controller reconnects to the strip and starts a new OpenRGB server, because the GPU loses its colors during sleep.
 - **Exit:** the controller releases the strip, stops OpenRGB, applies the TrueWhite profile and restarts any service it paused.
 - **One writer:** the controller and the [preview](lighting-preview.md) share a lock. The controller refuses to start while the preview runs. The preview pauses the installed controller and restarts it. If another OpenRGB is open, the controller leaves the PC lights alone until it closes.
+
+## Game ambience
+
+The controller recognizes games without a list of titles. A window is a game when both conditions are true:
+
+- It is the active window and it is full screen, or it is borderless and covers the monitor. A windowed or maximized program is not a game.
+- Its process has the game variable of Steam, Heroic or Lutris, or it was started from a desktop entry in the `Game` category. Launchers and browsers never count.
+
+A small KWin script reports the process ID of the active window and whether the window fills the monitor. It does not read window titles. The controller loads the script at startup and removes it on exit.
+
+One color lights the whole wall. The PC shows the same color at 10%.
+
+- **Scene changes:** the lights cut to a new color after about 3 to 4 seconds of a steady new scene, or after about 11 to 15 seconds of constant movement. There are no fades.
+- **HUD and highlights:** the outer border and the brightest 20% of the picture do not count.
+- **Menus and maps:** a still picture does not replace the remembered scene. An animated menu can replace it.
+- **Darkness:** a dark scene turns both outputs black, even if it contains a lamp. A fully black screen does so after 6 seconds, so short loading screens keep the scene.
+- **Start:** the work light stays until the first scene is known.
+- **Focus:** two seconds after you leave the game window, the work light returns. The scene comes back as soon as you return to the game.
+- **Exit:** the work light returns about two seconds after the game leaves.
+
+The monitor is captured at 5 frames per second while the game runs, also when it is in the background. Capture stops during a manual choice other than `screen`. The detection assumes that the game runs on the approved monitor.
 
 ## Try it from the checkout
 

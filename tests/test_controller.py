@@ -184,9 +184,10 @@ class ControllerTests(Quiet):
     def test_screen_colors_go_through_the_same_writer(self):
         self.tick(0, "on")
         self.control.select("screen")
-        self.assertTrue(self.control.wants_screen())
+        self.assertTrue(self.control.wants_capture())
         self.assertEqual(self.strip.sent[-1], WARM)  # Hold until the first frame.
         run = self.control.capture_run = Mock()
+        self.control.capture_kind = 'screen'
         self.control.on_colors(RED)
         self.assertEqual(self.strip.sent[-1], RED[0])
         self.assertEqual(self.pc_colors(), [WHITE, WHITE])
@@ -203,28 +204,28 @@ class ControllerTests(Quiet):
     def test_capture_waits_for_power_and_stops_after_the_share_is_closed(self):
         self.control.select("screen")
         self.tick(1)
-        self.assertFalse(self.control.wants_screen())
+        self.assertFalse(self.control.wants_capture())
         self.tick(2, "on")
-        self.assertTrue(self.control.wants_screen())
-        self.control.finish_capture(Mock(locked=True), None)
-        self.assertTrue(self.control.wants_screen())
-        self.control.finish_capture(Mock(locked=False), None)
-        self.assertFalse(self.control.wants_screen())
+        self.assertTrue(self.control.wants_capture())
+        self.control.finish_capture('screen', Mock(locked=True), None)
+        self.assertTrue(self.control.wants_capture())
+        self.control.finish_capture('screen', Mock(locked=False), None)
+        self.assertFalse(self.control.wants_capture())
         self.tick(3)
         self.assertEqual(self.strip.sent[-1], WARM)  # Never hold a stale picture.
         self.control.select("screen")
-        self.assertTrue(self.control.wants_screen())
+        self.assertTrue(self.control.wants_capture())
 
     def test_capture_failures_retry_then_wait_for_a_request(self):
         self.tick(0, "on")
         self.control.select("screen")
         for attempt in range(controller.CAPTURE_ATTEMPTS):
             self.now = attempt * 20
-            self.assertTrue(self.control.wants_screen())
-            self.control.finish_capture(Mock(locked=False), "no frames")
-            self.assertFalse(self.control.wants_screen())
+            self.assertTrue(self.control.wants_capture())
+            self.control.finish_capture('screen', Mock(locked=False), "no frames")
+            self.assertFalse(self.control.wants_capture())
         self.now = 1000
-        self.assertFalse(self.control.wants_screen())
+        self.assertFalse(self.control.wants_capture())
 
     def test_refused_grant_is_not_retried_and_status_clears(self):
         self.tick(0, 'on')
@@ -232,12 +233,12 @@ class ControllerTests(Quiet):
         with patch.object(controller, 'Run', return_value=Mock(stopped=False, locked=False, error=None)), \
                 patch.object(controller.backlight, 'GLib', Mock(Error=OSError), create=True), \
                 patch.object(self.control, 'open_capture', side_effect=backlight.GrantError('refused')):
-            self.control.match_screen()
+            self.control.watch_screen('screen')
         self.now = 1000
-        self.assertFalse(self.control.wants_screen())
-        self.assertIn('select screen to try again', self.control.status())
+        self.assertFalse(self.control.wants_capture())
+        self.assertIn('select screen or auto to try again', self.control.status())
         self.control.select('work')
-        self.assertIn('Screen matching: off', self.control.status())
+        self.assertIn('Screen capture: off', self.control.status())
 
     def test_no_grant_never_opens_the_portal(self):
         run = Mock(stopped=True)

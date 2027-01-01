@@ -31,7 +31,7 @@ govee-backlight-preset show
 govee-backlight-preset --cycle 15
 ```
 
-The optional [room controller](docs/room-controller.md) adds steady scenes, blackout and the OpenRGB lights of one specific PC.
+The optional [room controller](docs/room-controller.md) adds steady scenes, automatic game ambience, blackout and the OpenRGB lights of one specific PC.
 
 See [configuration](docs/configuration.md), [design](docs/design.md), [protocol](docs/protocol.md), [network](docs/network.md), and [contributing](CONTRIBUTING.md).
 

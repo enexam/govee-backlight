@@ -110,7 +110,7 @@ class TimingTests(unittest.TestCase):
         ready = Mock()
         profile = backlight.Profile()
 
-        def capture_or_fallback(_run, _remote, _strip, _seconds, active, on_ready, on_colors=None):
+        def capture_or_fallback(_run, _remote, _strip, _seconds, active, on_ready, on_colors=None, processor=None):
             if active.limit_source_fps:
                 raise backlight.SourceNegotiationError('not-negotiated')
             on_ready(active)

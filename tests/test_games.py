@@ -1,0 +1,306 @@
+import os
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from govee_backlight import games
+from govee_backlight.ambience import FPS, Ambience, pc_color
+from govee_backlight.controller import Controller, Wall
+from govee_backlight.games import Games, Process, entry_categories, identify, launch_entry
+from govee_backlight.lighting import BLACK, DEVICES, WARM
+from govee_backlight.processing import HEIGHT, WIDTH, Profile
+
+WARM_PC = (255, 171, 104)
+UNIT = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/'
+
+
+class IdentifyTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        (self.root / 'applications').mkdir()
+        for name, categories in {'kerbal-space-program': 'Game;', 'firefox': 'Network;WebBrowser;',
+                                 'mpv': 'AudioVideo;Player;', 'org.prismlauncher.PrismLauncher': 'Game;'}.items():
+            (self.root / 'applications' / f'{name}.desktop').write_text(
+                f'[Desktop Entry]\nName={name}\nCategories={categories}\n')
+        environment = patch.dict(os.environ, {'XDG_DATA_HOME': folder.name, 'XDG_DATA_DIRS': folder.name})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def name(self, comm, unit, **environment):
+        folder = self.root / '7'
+        folder.mkdir(exist_ok=True)
+        (folder / 'comm').write_text(comm + '\n')
+        (folder / 'environ').write_bytes('\0'.join(f'{k}={v}' for k, v in environment.items()).encode())
+        (folder / 'cgroup').write_text(f'1:net_cls:/\n{UNIT}{unit}\n')
+        return identify(7, self.root)
+
+    def test_games_without_a_profile(self):
+        steam = r'app-steam@autostart.service'
+        self.assertEqual(self.name('portal2_linux', steam, SteamAppId='620'), 'Steam 620')
+        self.assertEqual(self.name('Cyberpunk2077.e', 'x.service', SteamAppId='0', HEROIC_APP_NAME='Ginger'),
+                         'Heroic Ginger')
+        self.assertEqual(self.name('SteamWorldDig.e', steam, SteamAppId='252410'), 'Steam 252410')
+        self.assertEqual(self.name('KSP.x86_64', r'app-kerbal\x2dspace\x2dprogram@5ab.service'),
+                         'kerbal-space-program')
+        self.assertEqual(self.name('java', 'app-org.prismlauncher.PrismLauncher-41.scope'),
+                         'org.prismlauncher.PrismLauncher')
+
+    def test_desktop_programs_and_launchers_are_not_games(self):
+        self.assertIsNone(self.name('mpv', 'app-mpv@1.service'))
+        self.assertIsNone(self.name('konsole', 'app-org.kde.konsole.slice/app-org.kde.konsole-2.scope/main.scope'))
+        # Steam keeps the unit of the game shortcut that started it.
+        self.assertIsNone(self.name('steamwebhelper', r'app-kerbal\x2dspace\x2dprogram@5ab.service'))
+        self.assertIsNone(self.name('electron39', 'x.service', HEROIC_APP_NAME='Ginger'))
+        self.assertIsNone(self.name('prismlauncher', 'app-org.prismlauncher.PrismLauncher-41.scope'))
+        self.assertIsNone(self.name('firefox', 'app-firefox@1.service', SteamAppId='620'))
+        self.assertIsNone(identify(8, self.root))
+
+    def test_entry_names_and_categories(self):
+        self.assertEqual(launch_entry(UNIT + r'app-Portal\x202@6d3.service'), 'Portal 2')
+        self.assertIsNone(launch_entry('0::/user.slice/session-2.scope'))
+        self.assertEqual(entry_categories('missing'), [])
+
+    def test_process_end_is_seen(self):
+        child = subprocess.Popen(['sleep', '60'])
+        process = Process(child.pid)
+        self.assertTrue(process.alive())
+        child.kill()
+        child.wait()
+        self.assertFalse(process.alive())
+        process.close()
+
+
+def picture(rgb, *patches):
+    pixels = bytearray(bytes((*rgb, 0)) * WIDTH * HEIGHT)
+    for x, y, w, h, color in patches:
+        for row in range(y, y + h):
+            start = (row * WIDTH + x) * 4
+            pixels[start:start + w * 4] = bytes((*color, 0)) * w
+    return pixels
+
+
+class Player:
+    """Show pictures to the ambience at its capture rate."""
+
+    def __init__(self):
+        self.ambience, self.frame, self.seen = Ambience(), 0, []
+
+    def show(self, rgb, seconds, *patches, moving=True):
+        for _ in range(round(seconds * FPS)):
+            self.frame += 1
+            shift = self.frame * 7 % 40 if moving else 0
+            mark = (20 + shift, 20, 12, 10, tuple(min(255, c + 12) for c in rgb))
+            self.seen.append(self.ambience.apply(picture(rgb, mark, *patches), WIDTH * 4, 0, self.frame / FPS))
+        return self.ambience.color
+
+
+class AmbienceTests(unittest.TestCase):
+    forest, neon = (40, 90, 50), (90, 20, 110)
+
+    def start(self):
+        player = Player()
+        return player, player.show(self.forest, 8)
+
+    def test_first_scene_then_one_cut_to_a_sustained_scene(self):
+        player, forest = self.start()
+        self.assertGreater(forest[1], 2 * forest[0])
+        self.assertEqual(player.seen[0], None)
+        neon = player.show(self.neon, 10)
+        self.assertGreater(neon[2], 2 * neon[1])
+        self.assertEqual(len(set(player.seen)), 3)
+
+    def test_flash_hud_and_menu_keep_the_scene(self):
+        player, forest = self.start()
+        player.show((255, 240, 220), 1)
+        self.assertEqual(player.show(self.forest, 5), forest)
+        hud = [(0, 0, WIDTH, 6, (255, 255, 255)), (70, 40, 20, 8, (255, 40, 0)), (46, 25, 4, 4, (0, 255, 255))]
+        self.assertEqual(player.show(self.forest, 20, *hud), forest)
+        self.assertEqual(player.show((180, 180, 190), 60, moving=False), forest)
+        self.assertEqual(player.show(self.forest, 10), forest)
+
+    def test_long_camera_move_settles_once(self):
+        player, _ = self.start()
+        for step in range(40):
+            player.show(((150, 60, 20), (70, 30, 10))[step % 2], .6)
+        color = player.ambience.color
+        self.assertGreater(color[0], color[1])
+        self.assertLessEqual(len(set(player.seen)), 4)
+
+    def test_dark_scene_with_a_lamp_is_black_and_loading_is_not(self):
+        player, forest = self.start()
+        self.assertEqual(player.show((0, 0, 0), 4, moving=False), forest)
+        self.assertEqual(player.show(self.forest, 5), forest)
+        self.assertEqual(player.show((0, 0, 0), 8, moving=False), BLACK)
+        player.show(self.forest, 8)
+        self.assertEqual(player.show((3, 3, 4), 10, (40, 20, 6, 6, (255, 220, 150))), BLACK)
+        self.assertNotEqual(player.show(self.forest, 8), BLACK)
+
+    def test_work_stays_brighter_and_the_pc_stays_mostly_dark(self):
+        player = Player()
+        white = player.show((240, 240, 240), 8)
+        self.assertLess(max(white), max(WARM))
+        self.assertLessEqual(max(pc_color(white)), 15)
+
+    def test_paused_ambience_ignores_the_picture(self):
+        player, forest = self.start()
+        player.ambience.paused = True
+        self.assertEqual(player.show((250, 250, 250), 30), forest)
+
+
+class GameModeTests(unittest.TestCase):
+    GAME, OTHER, DESKTOP = 620, 945360, 5
+
+    def setUp(self):
+        output = redirect_stdout(StringIO())
+        output.__enter__()
+        self.addCleanup(output.__exit__, None, None, None)
+        self.now = 0.0
+        self.dead = set()
+        self.strip = Mock(enabled=True)
+        self.strip.poll.return_value = 'on'
+        self.requests = {}
+        pc = Mock(state='ready')
+        pc.request.side_effect = lambda colors, _now: self.requests.update(colors)
+        self.control = Controller(
+            Wall(lambda: self.strip), pc, Profile(), clock=lambda: self.now,
+            games=Games(lambda pid: {self.GAME: 'Steam 620', self.OTHER: 'Steam 945360'}.get(pid), self.process))
+        self.control.tick()
+
+    def process(self, pid):
+        return Mock(alive=lambda: pid not in self.dead)
+
+    def window(self, pid, fills=True):
+        self.control.window(f'{{"pid": {pid}, "fills": {str(fills).lower()}}}')
+
+    def wait(self, seconds):
+        self.now += seconds
+        self.assertTrue(self.control.tick(), self.control.error)
+
+    def lights(self):
+        return self.strip.send.call_args.args[0][0], {self.requests[name][0] for name in DEVICES}
+
+    def play(self, color=(20, 80, 40)):
+        self.window(self.GAME)
+        self.control.ambience.color = color  # The first scene is known.
+        self.wait(.1)
+
+    def test_launcher_desktop_and_fullscreen_video_keep_work_light(self):
+        for pid, fills in ((self.GAME, False), (self.DESKTOP, True), (0, False)):
+            self.window(pid, fills)
+            self.wait(1)
+            self.assertEqual(self.lights(), (WARM, {WARM_PC}))
+            self.assertIsNone(self.control.wants_capture())
+
+    def test_work_light_stays_until_the_first_scene_and_returns_on_exit(self):
+        self.window(self.GAME)
+        self.wait(.1)
+        self.assertEqual(self.control.wants_capture(), 'game')
+        self.assertEqual(self.lights(), (WARM, {WARM_PC}))
+        self.control.ambience.color = (20, 80, 40)
+        self.wait(.1)
+        self.assertEqual(self.lights(), ((20, 80, 40), {(2, 8, 4)}))
+        self.dead.add(self.GAME)
+        self.wait(.1)
+        self.wait(2.1)
+        self.assertEqual(self.lights(), (WARM, {WARM_PC}))
+        self.assertIsNone(self.control.wants_capture())
+        self.assertIn('Game: none', self.control.status())
+
+    def test_focus_changes_keep_the_scene(self):
+        self.play()
+        self.window(self.DESKTOP)
+        self.assertTrue(self.control.ambience.paused)
+        self.wait(1)
+        self.assertEqual(self.lights()[0], (20, 80, 40))  # A short switch does not blink.
+        self.wait(1.5)
+        self.assertEqual(self.lights(), (WARM, {WARM_PC}))
+        self.assertEqual(self.control.wants_capture(), 'game')
+        self.window(self.GAME)
+        self.assertEqual(self.lights(), ((20, 80, 40), {(2, 8, 4)}))
+        self.assertFalse(self.control.ambience.paused)
+
+    def test_blackout_in_a_game_ends_with_the_game(self):
+        self.play()
+        self.control.select('blackout')
+        self.assertEqual(self.lights(), (BLACK, {BLACK}))
+        self.assertIsNone(self.control.wants_capture())
+        self.window(self.DESKTOP)
+        self.wait(5)
+        self.assertEqual(self.lights(), (BLACK, {BLACK}))
+        self.window(self.GAME)
+        self.control.select('auto')
+        self.assertEqual(self.lights()[0], (20, 80, 40))
+        self.control.select('blackout')
+        self.dead.add(self.GAME)
+        self.wait(.1)
+        self.wait(2.1)
+        self.assertEqual(self.lights(), (WARM, {WARM_PC}))
+
+    def test_choice_made_before_a_game_stays(self):
+        self.control.select('blackout')
+        self.play()
+        self.assertEqual(self.lights(), (BLACK, {BLACK}))
+        self.dead.add(self.GAME)
+        self.wait(.1)
+        self.wait(2.1)
+        self.assertEqual(self.lights(), (BLACK, {BLACK}))
+
+    def test_another_game_starts_without_the_old_scene(self):
+        self.play()
+        self.window(self.OTHER)
+        self.assertEqual(self.lights(), (WARM, {WARM_PC}))
+        self.assertIn('Steam 945360 (in front)', self.control.status())
+
+    def test_screen_matching_replaces_the_game_capture(self):
+        self.play()
+        run = self.control.capture_run = Mock()
+        self.control.capture_kind = 'game'
+        self.control.select('screen')
+        self.control.tick()
+        run.stop.assert_called_once()
+        self.control.capture_run = self.control.capture_kind = None
+        self.control.finish_capture('game', Mock(locked=False), None)
+        self.assertEqual(self.control.wants_capture(), 'screen')
+
+    def test_failed_capture_returns_to_work_light_and_a_closed_share_stays_closed(self):
+        self.play()
+        self.control.finish_capture('game', Mock(locked=False), 'no frames')
+        self.wait(.1)
+        self.assertEqual(self.lights(), (WARM, {WARM_PC}))
+        self.wait(15)
+        self.assertEqual(self.control.wants_capture(), 'game')
+        self.control.finish_capture('game', Mock(locked=False), None)
+        self.window(self.OTHER)
+        self.assertIsNone(self.control.wants_capture())
+        self.control.select('auto')
+        self.assertEqual(self.control.wants_capture(), 'game')
+
+    def test_strip_switch_darkens_the_pc_in_a_game(self):
+        self.play()
+        self.strip.poll.return_value = 'off'
+        self.wait(2.1)
+        self.wait(2.1)
+        self.assertEqual({self.requests[name][0] for name in DEVICES}, {BLACK})
+
+    def test_bad_report_is_refused_and_lost_kwin_returns_to_work(self):
+        with self.assertRaises(ValueError):
+            self.control.window('{}')
+        self.play()
+        self.control.windows_lost()
+        self.wait(2.1)
+        self.assertEqual(self.lights(), (WARM, {WARM_PC}))
+
+
+class ScriptTests(unittest.TestCase):
+    def test_script_has_no_open_placeholder(self):
+        self.assertIn('"a.b", "/a/b", "a.b"', games.SCRIPT % {'name': 'a.b', 'path': '/a/b'})
+
+
+if __name__ == '__main__':
+    unittest.main()
